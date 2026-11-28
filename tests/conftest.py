@@ -69,13 +69,38 @@ def test_urls():
     return _test_urls()
 
 
+LAST_REVISION_WITHOUT_VECTOR = "0002_admin_audit"
+
+
+def _has_vector(mig_url: str) -> bool:
+    engine = create_engine(to_sqlalchemy_url(mig_url), hide_parameters=True)
+    try:
+        with engine.connect() as c:
+            return c.execute(text("select exists (select 1 from pg_extension where extname = 'vector')")).scalar_one()
+    finally:
+        engine.dispose()
+
+
 @pytest.fixture(scope="session")
-def migrated(test_urls):
+def vector_available(test_urls):
+    return _has_vector(test_urls[0])
+
+
+@pytest.fixture(scope="session")
+def migrated(test_urls, vector_available):
+    """Migre la base *_test jusqu'à head, ou jusqu'à 0002 si pgvector manque."""
     mig, _ = test_urls
     cfg = alembic_config(mig, "allow_data_loss=yes")
+    cfg.attributes["target"] = "head" if vector_available else LAST_REVISION_WITHOUT_VECTOR
     command.downgrade(cfg, "base")
-    command.upgrade(cfg, "head")
+    command.upgrade(cfg, cfg.attributes["target"])
     yield cfg
+
+
+@pytest.fixture
+def requires_vector(vector_available, migrated):
+    if not vector_available:
+        pytest.skip("pgvector absent de la base de test (sql/02_pgvector_superuser.sql)")
 
 
 @pytest.fixture(scope="session")
