@@ -40,3 +40,6 @@ training/datasets/*
 models/registry/*
 training/experiments/*
 training/adapters/*
+
+# Binaires tiers (llama.cpp), installés hors git
+runtime/

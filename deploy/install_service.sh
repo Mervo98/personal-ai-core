@@ -2,14 +2,14 @@
 # Installe et (re)démarre les services Personal AI Core (à exécuter en root).
 #   bash /opt/cyber-ai/deploy/install_service.sh            # installer / mettre à jour
 #   bash /opt/cyber-ai/deploy/install_service.sh --uninstall
-# Ne touche qu'aux unités personal-ai-embedder.service et personal-ai-core.service.
+# Ne touche qu'aux unités personal-ai-embedder, personal-ai-llm et personal-ai-core.
 set -euo pipefail
 
 SRC_DIR=/opt/cyber-ai/deploy/systemd
-# Ordre de démarrage : le worker d'embeddings avant l'API.
-declare -A PORT=( [personal-ai-embedder.service]=8766 [personal-ai-core.service]=8765 )
-declare -A CHECK=( [personal-ai-embedder.service]=/health [personal-ai-core.service]=/health/ready )
-UNITS=(personal-ai-embedder.service personal-ai-core.service)
+# Ordre de démarrage : embeddings, puis modèle de langage, puis l'API.
+declare -A PORT=( [personal-ai-embedder.service]=8766 [personal-ai-llm.service]=8767 [personal-ai-core.service]=8765 )
+declare -A CHECK=( [personal-ai-embedder.service]=/health [personal-ai-llm.service]=/health [personal-ai-core.service]=/health/ready )
+UNITS=(personal-ai-embedder.service personal-ai-llm.service personal-ai-core.service)
 
 [[ $EUID -eq 0 ]] || { echo "À exécuter en root." >&2; exit 1; }
 
