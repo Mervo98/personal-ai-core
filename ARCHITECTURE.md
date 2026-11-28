@@ -201,5 +201,49 @@ Relancer l'étape 0 : 8 tables dans `app`, RLS activée et forcée partout,
 | `backend/database/session.py` | Moteur de l'API, `user_session()` |
 | `backend/database/urls.py` | Normalisation et description sûre des URL |
 | `backend/core/crypto.py` | AES-256-GCM |
-| `tests/` | 54 tests (27 sans base, 27 sur base `*_test`) |
+| `backend/migrations/versions/0002_admin_audit.py` | INSERT dans `audit_log` pour le migrator |
+| `backend/cli/admin.py` | Administration des utilisateurs (§10) |
+| `deploy/systemd/personal-ai-core.service`, `deploy/install_service.sh` | Service de l'API (§11) |
+| `tests/` | 65 tests (30 sans base, 35 sur base `*_test`) |
 | `.claude/settings.json` | Interdit à Claude Code la lecture de `.env` et `/etc/cyber-ai` |
+
+Pour lancer les tests sans exporter de mot de passe : `PAI_TEST_FROM_ENV=1 .venv/bin/python -m pytest -q`
+(les URL de `.env` sont reprises avec la base `<nom>_test`).
+
+## 10. Administration des utilisateurs
+
+L'API ne peut ni créer ni désactiver d'utilisateurs. L'outil `cli.admin` le fait
+avec `personal_ai_migrator` (`MIGRATION_DATABASE_URL`) :
+
+```bash
+cd /opt/cyber-ai/backend
+../.venv/bin/python -m cli.admin create-user --email moi@example.org --name "Moi"
+../.venv/bin/python -m cli.admin list-users
+../.venv/bin/python -m cli.admin set-active --email moi@example.org --inactive
+```
+
+Chaque création ou changement de statut écrit une ligne `admin.user.*` dans
+`app.audit_log` (politique `audit_log_admin_insert`, migration 0002). Le migrator
+peut écrire dans l'audit mais ni le relire ni le modifier ; l'utilisateur
+concerné le voit via l'API.
+
+## 11. Service de l'API
+
+Unité système `personal-ai-core.service` (le compte `cyberai` n'a pas de
+*lingering*, un service utilisateur ne survivrait pas à la déconnexion).
+
+- `User=cyberai`, écoute **127.0.0.1:8765 uniquement**, 2 workers uvicorn.
+- Durcissement : `ProtectSystem=strict` (seul `storage/` est inscriptible),
+  `ProtectHome`, `NoNewPrivileges`, aucune capability, filtre d'appels système,
+  `/opt/odoo`, `/opt/prefecto`, `/opt/asinou` rendus inaccessibles.
+- Routes : `/health` (vivacité), `/health/ready` (base joignable avec le rôle
+  de l'API, 503 sans détail sinon). Documentation OpenAPI désactivée, pas
+  d'en-tête `Server`.
+- Exposition publique : **aucune** en phase 1. Un éventuel proxy Nginx sera
+  une décision séparée (Nginx est partagé avec les autres applications).
+
+```bash
+sudo bash /opt/cyber-ai/deploy/install_service.sh              # installer / redémarrer
+sudo bash /opt/cyber-ai/deploy/install_service.sh --uninstall  # retour arrière
+journalctl -u personal-ai-core -f                              # journaux
+```

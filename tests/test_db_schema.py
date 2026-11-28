@@ -8,9 +8,12 @@ pytestmark = pytest.mark.db
 EXPECTED = {"users", "conversations", "messages", "memories", "documents", "secrets", "tool_calls", "audit_log"}
 
 
-def test_alembic_at_head(mig_engine):
+def test_alembic_at_head(migrated, mig_engine):
+    from alembic.script import ScriptDirectory
+
+    head = ScriptDirectory.from_config(migrated).get_current_head()
     with mig_engine.connect() as c:
-        assert c.execute(text("select version_num from public.alembic_version")).scalar_one() == "0001_phase1"
+        assert c.execute(text("select version_num from public.alembic_version")).scalar_one() == head
 
 
 def test_tables_exist_with_rls_forced(mig_engine):
