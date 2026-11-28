@@ -74,3 +74,27 @@ def test_unknown_or_inactive_user(user):
     set_active(admin, email, False)
     with pytest.raises(AdminError, match="inactif"):
         ingest.resolve_user(admin, email)
+
+
+def test_remove_document(requires_vector, user, storage, api_engine, tmp_path):
+    email, uid, admin = user
+    f = tmp_path / "a.txt"
+    f.write_text("Contenu à supprimer.", encoding="utf-8")
+    doc, _ = ingest.add_document(api_engine, uid, f, None, HashingEmbedder(), str(storage))
+    assert len(list(storage.rglob("*.txt"))) == 1
+    ingest.remove_document(api_engine, uid, doc, str(storage))
+    assert list(storage.rglob("*.txt")) == []
+    with user_session(uid, api_engine) as s:
+        assert s.execute(text("select count(*) from app.document_chunks")).scalar_one() == 0
+    with pytest.raises(AdminError, match="introuvable"):
+        ingest.remove_document(api_engine, uid, doc, str(storage))
+
+
+def test_cannot_remove_others_document(requires_vector, user, storage, api_engine, tmp_path, two_users):
+    _, uid, _ = user
+    f = tmp_path / "b.txt"
+    f.write_text("Privé.", encoding="utf-8")
+    doc, _ = ingest.add_document(api_engine, uid, f, None, HashingEmbedder(), str(storage))
+    with pytest.raises(AdminError, match="introuvable"):
+        ingest.remove_document(api_engine, two_users[0], doc, str(storage))
+    assert len(list(storage.rglob("*.txt"))) == 1

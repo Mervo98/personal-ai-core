@@ -69,7 +69,7 @@ def test_prompt_marks_sources_as_data_and_numbers_them():
 
 
 def test_prompt_without_sources():
-    assert "aucune source pertinente" in chat.build_messages("Q", [], [])[-1]["content"]
+    assert "SOURCES : aucune" in chat.build_messages("Q", [], [])[-1]["content"]
 
 
 class FakeLLM:
@@ -151,10 +151,51 @@ def test_answers_even_if_search_fails(api_engine, two_users, monkeypatch):
     llm = FakeLLM("Réponse générale.")
     ans = chat.answer(api_engine, two_users[0], "Bonjour ?", llm=llm)
     assert ans.search_status == "failed" and ans.sources == [] and ans.text == "Réponse générale."
-    assert "aucune source pertinente" in llm.calls[0][-1]["content"]
+    assert "SOURCES : aucune" in llm.calls[0][-1]["content"]
 
 
 @pytest.mark.parametrize("q", ["", "   ", "x" * 4001])
 def test_question_length_validated(q):
     with pytest.raises(ValueError):
         chat.answer(None, uuid.uuid4(), q, llm=FakeLLM())
+
+
+@pytest.fixture(autouse=True)
+def _no_threshold_by_default(request, monkeypatch):
+    """L'embedder de test n'est pas calibré : seuil nul, sauf tests du seuil."""
+    from core.config import settings
+
+    if "threshold" not in request.node.name:
+        monkeypatch.setattr(settings, "chat_min_score", 0.0)
+        monkeypatch.setattr(settings, "chat_min_score_short", 0.0)
+
+
+def test_threshold_depends_on_question_length():
+    from core.config import settings
+
+    assert chat.min_score_for("ça va ?") == settings.chat_min_score_short
+    assert chat.min_score_for("quelle est la taille du modèle") == settings.chat_min_score
+    assert settings.chat_min_score_short > settings.chat_min_score
+
+
+def test_system_prompt_has_today_and_small_talk_rule():
+    from datetime import date
+
+    system = chat.build_messages("x", [], [])[0]["content"]
+    assert str(date.today().year) in system and chat._MONTHS[date.today().month - 1] in system
+    assert "ça va ?" in system and "{today}" not in system
+
+
+@pytest.mark.db
+def test_threshold_drops_irrelevant_sources(requires_vector, api_engine, two_users, hashing, monkeypatch):
+    from core.config import settings
+
+    alice = two_users[0]
+    _doc(api_engine, alice, "Impôts", "Déclaration des impôts sur le revenu avant mai.", hashing)
+    monkeypatch.setattr(settings, "chat_min_score_short", 0.99)
+    llm = FakeLLM("Ça va bien, merci !")
+    ans = chat.answer(api_engine, alice, "ça va ?", llm=llm)
+    assert ans.sources == [] and "SOURCES : aucune" in llm.calls[0][-1]["content"]
+    with user_session(alice, api_engine) as s:
+        meta = s.execute(text("select metadata from app.messages where id = :i"), {"i": ans.message_id}).scalar_one()
+    assert meta["min_score"] == 0.99 and meta["sources"] == []
