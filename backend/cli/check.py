@@ -133,8 +133,9 @@ def main(argv=None) -> int:
         r = httpx.get(f"http://{settings.api_host}:{settings.api_port}/health/ready", timeout=3)
         body = r.json()
         assert r.status_code == 200 and body.get("database") == "up", body
-        if body.get("embedder") != "up":
-            raise RuntimeError(f"worker vu « {body.get('embedder')} » par l'API")
+        down = [k for k in ("embedder", "llm") if body.get(k) != "up"]
+        if down:
+            raise RuntimeError("vus indisponibles par l'API : " + ", ".join(down))
         return f"127.0.0.1:{settings.api_port} → {body}"
     check("API (personal-ai-core)", api_http)
 
@@ -163,6 +164,29 @@ def main(argv=None) -> int:
             raise RuntimeError(f"rosiers {sa:.3f} ≤ impôts {sb:.3f}")
         return f"« roses » → rosiers {sa:.2f} > impôts {sb:.2f}, {len(q)} dimensions"
     check("Compréhension sémantique (bge-m3)", semantic)
+
+    def llm_health():
+        r = httpx.get(f"{settings.llm_url}/health", timeout=3)
+        assert r.status_code == 200 and r.json().get("status") == "ok", f"HTTP {r.status_code}"
+        return f"127.0.0.1:{settings.llm_url.rsplit(':', 1)[-1]} → {settings.llm_model_name}"
+    check("Modèle de langage (personal-ai-llm)", llm_health)
+
+    def llm_auth():
+        r = httpx.post(f"{settings.llm_url}/v1/chat/completions", timeout=5,
+                       json={"messages": [{"role": "user", "content": "x"}], "max_tokens": 1})
+        assert r.status_code == 401, f"HTTP {r.status_code} sans clé"
+        return "appel sans clé refusé (401)"
+    check("Modèle protégé par clé", llm_auth)
+
+    def llm_generate():
+        from orchestrator.llm import get_llm
+        c = get_llm().chat([{"role": "user", "content": "Réponds uniquement par le mot : BONJOUR"}],
+                           max_tokens=8, temperature=0)
+        if "BONJOUR" not in c.text.upper():
+            raise RuntimeError(f"réponse inattendue : {c.text[:40]!r}")
+        speed = c.timings.get("predicted_per_second")
+        return f"répond « {c.text[:20]} »" + (f", {speed:.1f} tokens/s" if speed else "")
+    check("Le modèle génère du texte", llm_generate)
 
     if args.email:
         section(f"Documents de {args.email}")

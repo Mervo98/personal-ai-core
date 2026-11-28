@@ -43,17 +43,33 @@ class Settings(BaseSettings):
     embedder_url: str = "http://127.0.0.1:8766"
     embedder_threads: int = 4
 
+    # Modèle de langage (ARCHITECTURE.md §15) : serveur compatible OpenAI.
+    llm_url: str = "http://127.0.0.1:8767"
+    llm_model_name: str = "Qwen3.5-9B-Q4_K_M@3885219"
+    llm_max_tokens: int = 600
+    llm_temperature: float = 0.3
+    llm_timeout_seconds: float = 600.0
+    chat_context_chunks: int = 4
+    chat_history_messages: int = 6
+
     storage_dir: str = "/opt/cyber-ai/storage"
 
 
 settings = Settings()
 
 
-def embedder_token() -> str:
-    """Jeton partagé API ↔ worker d'embeddings, dérivé de APP_SECRET_KEY."""
+def _derived_token(purpose: bytes) -> str:
     import hashlib
     import hmac
 
-    return hmac.new(
-        settings.app_secret_key.get_secret_value().encode(), b"personal-ai-core/embedder/v1", hashlib.sha256
-    ).hexdigest()
+    return hmac.new(settings.app_secret_key.get_secret_value().encode(), purpose, hashlib.sha256).hexdigest()
+
+
+def embedder_token() -> str:
+    """Jeton partagé API ↔ worker d'embeddings, dérivé de APP_SECRET_KEY."""
+    return _derived_token(b"personal-ai-core/embedder/v1")
+
+
+def llm_token() -> str:
+    """Jeton partagé API ↔ serveur LLM, dérivé de APP_SECRET_KEY."""
+    return _derived_token(b"personal-ai-core/llm/v1")

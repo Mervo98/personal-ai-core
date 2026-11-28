@@ -1,0 +1,56 @@
+# Personal AI Core : modèle de langage Qwen3.5-9B (llama.cpp) sur 127.0.0.1:8767 (ARCHITECTURE.md §15)
+# Installation (root) : /opt/cyber-ai/deploy/install_service.sh
+[Unit]
+Description=Personal AI Core LLM (Qwen3.5-9B, llama.cpp, CPU)
+After=network.target
+Before=personal-ai-core.service
+
+[Service]
+Type=exec
+User=cyberai
+Group=cyberai
+ExecStart=/opt/cyber-ai/deploy/run_llm.sh
+Environment=LLM_THREADS=6 LLM_CONTEXT=6144
+Restart=on-failure
+RestartSec=15
+TimeoutStartSec=180
+TimeoutStopSec=30
+UMask=0077
+
+# Ressources : 6 cœurs sur 8 au maximum, priorité basse ; le modèle (5,7 Go)
+# est projeté en mémoire et compté avec le cache dans la limite.
+CPUQuota=600%
+Nice=10
+IOSchedulingClass=idle
+MemoryHigh=7500M
+MemoryMax=9G
+
+# Durcissement
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+InaccessiblePaths=-/opt/odoo -/opt/prefecto -/opt/asinou -/opt/cyber-ai/storage
+
+[Install]
+WantedBy=multi-user.target
