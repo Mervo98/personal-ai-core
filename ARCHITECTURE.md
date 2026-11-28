@@ -304,3 +304,19 @@ cd /opt/cyber-ai/backend
 
 La recherche passe par l'outil typé `knowledge.search` et est journalisée,
 exactement comme le fera l'orchestrateur.
+
+## 14. Vérifier que tout fonctionne
+
+```bash
+cd /opt/cyber-ai/backend
+../.venv/bin/python -m cli.check                              # 12 contrôles d'infrastructure
+../.venv/bin/python -m cli.check --email moi@example.org      # + compte et recherche (14)
+PAI_TEST_FROM_ENV=1 ../.venv/bin/python -m pytest -q ../tests # 115 tests sur la base *_test
+```
+
+`cli.check` vérifie, sans rien modifier (seule la recherche est journalisée) :
+configuration et chiffrement ; rôle de l'API, absence de droits sur le schéma,
+migrations à jour, RLS forcée, aucune donnée visible sans identité, pgvector ;
+API, worker, refus d'un appel sans jeton, compréhension sémantique du modèle ;
+avec `--email`, le compte, ses documents et une recherche via `knowledge.search`.
+Code de sortie 0 si tout est vert, utilisable dans une tâche planifiée.
