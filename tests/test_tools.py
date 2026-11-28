@@ -53,7 +53,7 @@ def test_tool_failure_is_generic(api_engine, two_users, monkeypatch):
     import rag.embeddings as m
 
     monkeypatch.setattr(m, "_cached", None)
-    monkeypatch.delenv("EMBEDDING_PROVIDER", raising=False)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "none")
     r = tools.execute_tool(api_engine, two_users[0], "knowledge.search", {"query": "x"})
     assert r.status == "failed" and r.error == "Échec de l'outil."
 
@@ -112,7 +112,7 @@ def test_reindex_replaces_chunks_and_marks_ingested(requires_vector, api_engine,
     with user_session(alice, api_engine) as s:
         contents = s.execute(text("select content from app.document_chunks where document_id = :d order by chunk_index"), {"d": doc}).scalars().all()
         status = s.execute(text("select status from app.documents where id = :d"), {"d": doc}).scalar_one()
-    assert len(contents) > 1 and contents[0].startswith("Version deux") and status == "ingested"
+    assert len(contents) > 1 and contents[0].startswith("Doc\n\nVersion deux") and status == "ingested"
 
 
 @pytest.mark.db

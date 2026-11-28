@@ -1,10 +1,10 @@
-"""Fournisseurs d'embeddings (ARCHITECTURE.md §12).
+"""Fournisseurs d'embeddings (ARCHITECTURE.md §12-13).
 
-- `sentence_transformers` : modèle local (par défaut BAAI/bge-m3, 1024 dimensions,
-  multilingue). Dépendances lourdes non installées par défaut (torch,
-  sentence-transformers) : installation à décider explicitement.
+- `http` (défaut) : appelle le worker local `embedder.server` (127.0.0.1:8766),
+  qui charge bge-m3 une seule fois. Authentifié par un jeton dérivé de APP_SECRET_KEY.
+- `sentence_transformers` : charge le modèle dans le processus courant (worker).
 - `hashing` : vecteurs déterministes NON sémantiques, réservés aux tests.
-- `none` (défaut) : refuse toute indexation tant qu'aucun modèle n'est choisi.
+- `none` : refuse toute indexation.
 
 Le texte ne quitte jamais le VPS : aucun fournisseur distant n'est prévu.
 """
@@ -15,6 +15,8 @@ import re
 from typing import Protocol
 
 EMBEDDING_DIM = 1024
+MAX_BATCH = 64
+MAX_TEXT_CHARS = 20000
 
 
 class EmbeddingError(RuntimeError):
@@ -49,24 +51,63 @@ class HashingEmbedder:
 
 
 class SentenceTransformersEmbedder:
-    def __init__(self, model_name: str = "BAAI/bge-m3", device: str = "cpu"):
+    """Modèle chargé localement, hors ligne. Utilisé par le worker d'embeddings."""
+
+    def __init__(self, model_path: str, model_name: str, threads: int = 4):
+        os.environ.setdefault("HF_HUB_OFFLINE", "1")
+        os.environ.setdefault("TRANSFORMERS_OFFLINE", "1")
         try:
+            import torch
             from sentence_transformers import SentenceTransformer
         except ImportError as exc:
             raise EmbeddingError(
-                "sentence-transformers n'est pas installé (voir ARCHITECTURE.md §12)."
+                "sentence-transformers n'est pas installé (backend/requirements-embeddings.txt)."
             ) from exc
+        torch.set_num_threads(threads)
         self.model_name = model_name
-        self._model = SentenceTransformer(model_name, device=device)
+        self._model = SentenceTransformer(model_path, device="cpu", local_files_only=True)
+        self._model.max_seq_length = 2048  # les fragments font ~1 500 caractères
         self.dimension = self._model.get_sentence_embedding_dimension()
         if self.dimension != EMBEDDING_DIM:
-            raise EmbeddingError(
-                f"{model_name} produit {self.dimension} dimensions, le schéma en attend {EMBEDDING_DIM}."
-            )
+            raise EmbeddingError(f"Le modèle produit {self.dimension} dimensions, le schéma en attend {EMBEDDING_DIM}.")
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        vectors = self._model.encode(texts, normalize_embeddings=True, batch_size=16)
+        vectors = self._model.encode(texts, normalize_embeddings=True, batch_size=16, show_progress_bar=False)
         return [v.tolist() for v in vectors]
+
+
+class HttpEmbedder:
+    """Client du worker d'embeddings local."""
+
+    dimension = EMBEDDING_DIM
+
+    def __init__(self, base_url: str, model_name: str, token: str, client=None, timeout: float = 120.0):
+        import httpx
+
+        self.model_name = model_name
+        self._client = client or httpx.Client(base_url=base_url, timeout=timeout)
+        self._headers = {"X-Embedder-Token": token}
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        import httpx
+
+        out: list[list[float]] = []
+        for i in range(0, len(texts), MAX_BATCH):
+            batch = texts[i:i + MAX_BATCH]
+            try:
+                r = self._client.post("/embed", json={"texts": batch}, headers=self._headers)
+            except httpx.HTTPError as exc:
+                raise EmbeddingError("Worker d'embeddings injoignable.") from exc
+            if r.status_code != 200:
+                raise EmbeddingError(f"Worker d'embeddings : HTTP {r.status_code}.")
+            body = r.json()
+            if body.get("model") != self.model_name:
+                raise EmbeddingError("Le worker n'utilise pas le modèle attendu.")
+            vectors = body.get("vectors") or []
+            if len(vectors) != len(batch) or any(len(v) != self.dimension for v in vectors):
+                raise EmbeddingError("Réponse du worker incohérente.")
+            out.extend(vectors)
+        return out
 
 
 _cached: Embedder | None = None
@@ -76,13 +117,19 @@ def get_embedder() -> Embedder:
     global _cached
     if _cached is not None:
         return _cached
-    provider = os.environ.get("EMBEDDING_PROVIDER", "none")
-    if provider == "sentence_transformers":
-        _cached = SentenceTransformersEmbedder(os.environ.get("EMBEDDING_MODEL", "BAAI/bge-m3"))
-    elif provider == "hashing" and os.environ.get("APP_ENV", "development") != "production":
+    from core.config import embedder_token, settings
+
+    provider = os.environ.get("EMBEDDING_PROVIDER", settings.embedding_provider)
+    if provider == "http":
+        _cached = HttpEmbedder(settings.embedder_url, settings.embedding_model_name, embedder_token())
+    elif provider == "sentence_transformers":
+        _cached = SentenceTransformersEmbedder(
+            settings.embedding_model_path, settings.embedding_model_name, settings.embedder_threads
+        )
+    elif provider == "hashing" and os.environ.get("APP_ENV", settings.app_env) != "production":
         _cached = HashingEmbedder()
     else:
-        raise EmbeddingError("Aucun fournisseur d'embeddings configuré (EMBEDDING_PROVIDER).")
+        raise EmbeddingError("Aucun fournisseur d'embeddings utilisable (EMBEDDING_PROVIDER).")
     return _cached
 
 

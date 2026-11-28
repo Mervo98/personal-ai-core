@@ -36,6 +36,19 @@ async def health():
     }
 
 
+def _embedder_status() -> str:
+    """Informatif : une panne du worker dégrade la recherche, pas l'API."""
+    import httpx
+
+    from core.config import settings
+
+    try:
+        r = httpx.get(f"{settings.embedder_url}/health", timeout=1.0)
+        return "up" if r.status_code == 200 and r.json().get("status") == "ready" else "down"
+    except Exception:
+        return "down"
+
+
 @app.get("/health/ready")
 def ready():
     """Disponibilité : la base répond avec le rôle de l'API. Aucun détail d'erreur exposé."""
@@ -45,4 +58,4 @@ def ready():
     except Exception:
         logger.exception("readiness: base de données indisponible")
         return JSONResponse(status_code=503, content={"status": "unavailable", "database": "down"})
-    return {"status": "ready", "database": "up"}
+    return {"status": "ready", "database": "up", "embedder": _embedder_status()}

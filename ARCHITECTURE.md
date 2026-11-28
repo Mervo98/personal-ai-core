@@ -203,8 +203,8 @@ Relancer l'étape 0 : 8 tables dans `app`, RLS activée et forcée partout,
 | `backend/core/crypto.py` | AES-256-GCM |
 | `backend/migrations/versions/0002_admin_audit.py` | INSERT dans `audit_log` pour le migrator |
 | `backend/cli/admin.py` | Administration des utilisateurs (§10) |
-| `deploy/systemd/personal-ai-core.service`, `deploy/install_service.sh` | Service de l'API (§11) |
-| `tests/` | 91 tests (dont 5 nécessitant pgvector) |
+| `deploy/systemd/*.service`, `deploy/install_service.sh` | Services de l'API (§11) et du worker d'embeddings (§13) |
+| `tests/` | 115 tests |
 | `.claude/settings.json` | Interdit à Claude Code la lecture de `.env` et `/etc/cyber-ai` |
 
 Pour lancer les tests sans exporter de mot de passe : `PAI_TEST_FROM_ENV=1 .venv/bin/python -m pytest -q`
@@ -248,10 +248,9 @@ sudo bash /opt/cyber-ai/deploy/install_service.sh --uninstall  # retour arrière
 journalctl -u personal-ai-core -f                              # journaux
 ```
 
-## 12. Phase 2 : RAG (branche `phase2-rag`)
+## 12. Phase 2 : RAG
 
-**Statut** : code et tests prêts ; fusion dans `main` et application en
-production après installation de pgvector et tests verts sur `*_test`.
+**Statut** : en production depuis le 28/11/2026 (migration 0003, pgvector 0.6.0).
 
 | Élément | Choix |
 |---|---|
@@ -259,9 +258,9 @@ production après installation de pgvector et tests verts sur `*_test`.
 | Table | `app.document_chunks` : fragment, `embedding vector(1024)`, `embedding_model` ; RLS forcée ; FK `(document_id, user_id)` |
 | Index | HNSW, distance cosinus (`vector_cosine_ops`) |
 | Droits API | SELECT, INSERT, DELETE (pas d'UPDATE : on réindexe) |
-| Découpage | `rag/chunking.py` : paragraphes regroupés jusqu'à 1 500 caractères, chevauchement de 200 |
-| Modèle cible | `BAAI/bge-m3` (multilingue, 1024 dimensions), **local** : aucun texte ne quitte le VPS |
-| Fournisseurs | `EMBEDDING_PROVIDER` = `none` (défaut, refuse), `sentence_transformers`, `hashing` (tests, interdit en production) |
+| Découpage | `rag/chunking.py` : par section Markdown, puis paragraphes jusqu'à 1 500 caractères (chevauchement 200) ; chaque fragment est préfixé par « Titre › Section › Sous-section » |
+| Modèle | `BAAI/bge-m3`, révision `5617a9f`, multilingue, 1024 dimensions, **local et hors ligne** |
+| Fournisseurs | `EMBEDDING_PROVIDER` = `http` (défaut, worker §13), `sentence_transformers` (dans le processus), `hashing` (tests, interdit en production), `none` |
 | Outil | `knowledge.search` (`query` 1–2000 caractères, `k` 1–20), via `orchestrator/tools.py` |
 
 Registre d'outils (`orchestrator/tools.py`) : liste blanche, arguments validés
@@ -271,16 +270,37 @@ internes jamais renvoyées au modèle.
 
 Recherche : filtrée par la RLS **après** le parcours HNSW. Avec peu
 d'utilisateurs, c'est sans effet ; au-delà, augmenter `hnsw.ef_search` ou
-partitionner par utilisateur.
+partitionner par utilisateur. Seuls les fragments du modèle courant
+(`embedding_model`) sont comparés : changer de modèle impose une réindexation,
+et une nouvelle migration si la dimension change.
 
-Limites connues : changer de modèle de dimension différente impose une
-nouvelle migration et une réindexation. Charger bge-m3 coûte environ 2,5 Go
-de RAM par processus : il ira dans un worker d'embeddings dédié plutôt que
-dans chaque worker uvicorn.
+## 13. Worker d'embeddings
 
-Déploiement :
-1. root : `apt-get install -y postgresql-16-pgvector` (pas de redémarrage de PostgreSQL).
-2. root : `sql/02_pgvector_superuser.sql` (voir son en-tête).
-3. `PAI_TEST_FROM_ENV=1 .venv/bin/python -m pytest -q` → 91 passed, 0 skipped.
-4. Fusion de `phase2-rag` dans `main`, puis `alembic upgrade head` (0003).
-5. Choix et installation du modèle d'embeddings (torch CPU + sentence-transformers, ~3 Go).
+| | |
+|---|---|
+| Processus | `personal-ai-embedder.service`, `uvicorn embedder.server:app`, **127.0.0.1:8766**, 1 worker |
+| Modèle | `/opt/cyber-ai/models/registry/bge-m3` (2,2 Go, hors git). Poids convertis de `pytorch_model.bin` en **safetensors** (chargement pickle unique en `weights_only=True`, puis `.bin` supprimé) |
+| Réseau | aucun : `HF_HUB_OFFLINE=1`, `TRANSFORMERS_OFFLINE=1` |
+| Authentification | en-tête `X-Embedder-Token` = HMAC-SHA256(`APP_SECRET_KEY`, « personal-ai-core/embedder/v1 »), comparé en temps constant |
+| Limites | 64 textes par requête, 20 000 caractères par texte ; encodages sérialisés (verrou) |
+| Ressources | 4 threads, `CPUQuota=400 %` (4 cœurs sur 8), `MemoryHigh=3G`, `MemoryMax=4G`, `Nice=5` ; ~2,3 Go de RAM mesurés |
+| Isolation | mêmes protections que l'API ; **aucun accès à `storage/`** (il ne voit que les textes envoyés) |
+| Performance mesurée | chargement ~3 s ; ~1,4 s par fragment de 1 500 caractères sur CPU |
+
+Dépendances : `backend/requirements-embeddings.txt` (torch CPU, sans CUDA).
+`/health/ready` de l'API indique l'état du worker (`embedder: up|down`) sans
+passer en 503 : une panne du worker dégrade la recherche, pas l'API.
+
+Ingestion et recherche en ligne de commande (`.txt` et `.md` UTF-8, 10 Mo max,
+fichier copié en `storage/documents/<user_id>/<sha256>.<ext>`, mode 600,
+réingestion du même fichier sans doublon, audit `document.ingest`) :
+
+```bash
+cd /opt/cyber-ai/backend
+../.venv/bin/python -m cli.ingest add    --email moi@example.org --file notes.md --title "Notes"
+../.venv/bin/python -m cli.ingest search --email moi@example.org "ma question" -k 5
+../.venv/bin/python -m cli.ingest list   --email moi@example.org
+```
+
+La recherche passe par l'outil typé `knowledge.search` et est journalisée,
+exactement comme le fera l'orchestrateur.

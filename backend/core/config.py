@@ -36,5 +36,24 @@ class Settings(BaseSettings):
     data_encryption_key: SecretStr | None = None
     data_encryption_key_version: int = 1
 
+    # Embeddings (ARCHITECTURE.md §12-13). Valeurs non secrètes.
+    embedding_provider: str = "http"  # http | sentence_transformers | hashing (tests) | none
+    embedding_model_name: str = "BAAI/bge-m3@5617a9f"
+    embedding_model_path: str = "/opt/cyber-ai/models/registry/bge-m3"
+    embedder_url: str = "http://127.0.0.1:8766"
+    embedder_threads: int = 4
+
+    storage_dir: str = "/opt/cyber-ai/storage"
+
 
 settings = Settings()
+
+
+def embedder_token() -> str:
+    """Jeton partagé API ↔ worker d'embeddings, dérivé de APP_SECRET_KEY."""
+    import hashlib
+    import hmac
+
+    return hmac.new(
+        settings.app_secret_key.get_secret_value().encode(), b"personal-ai-core/embedder/v1", hashlib.sha256
+    ).hexdigest()

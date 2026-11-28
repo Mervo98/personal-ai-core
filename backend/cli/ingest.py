@@ -1,0 +1,144 @@
+"""Ingestion et recherche de documents en ligne de commande (ARCHITECTURE.md §13).
+
+    cd /opt/cyber-ai/backend
+    ../.venv/bin/python -m cli.ingest add    --email moi@example.org --file notes.md [--title "Notes"]
+    ../.venv/bin/python -m cli.ingest search --email moi@example.org "ma question" [-k 5]
+    ../.venv/bin/python -m cli.ingest list   --email moi@example.org
+
+L'e-mail est résolu en identifiant avec le rôle migrator (lecture de app.users) ;
+toutes les écritures et lectures de documents se font ensuite avec le rôle de
+l'API dans user_session(), donc sous la RLS. La recherche passe par l'outil
+typé `knowledge.search`, comme le ferait l'orchestrateur, et est journalisée.
+"""
+import argparse
+import hashlib
+import mimetypes
+import os
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+from uuid import UUID
+
+from sqlalchemy import Engine, text
+
+from cli.admin import AdminError, admin_engine
+from core.config import settings
+
+ALLOWED = {".txt": "text/plain", ".md": "text/markdown"}
+MAX_BYTES = 10 * 1024 * 1024
+
+
+def resolve_user(admin: Engine, email: str) -> UUID:
+    with admin.connect() as c:
+        row = c.execute(text("select id, is_active from app.users where email = :e"), {"e": email.strip()}).first()
+    if row is None:
+        raise AdminError("Utilisateur introuvable.")
+    if not row.is_active:
+        raise AdminError("Utilisateur inactif.")
+    return row.id
+
+
+def add_document(api: Engine, user_id: UUID, path: Path, title: str | None, embedder, storage_dir: str) -> tuple[UUID, int]:
+    from database.session import user_session
+    from rag.store import index_document
+
+    suffix = path.suffix.lower()
+    if suffix not in ALLOWED:
+        raise AdminError(f"Type de fichier non pris en charge ({', '.join(ALLOWED)}).")
+    raw = path.read_bytes()
+    if len(raw) > MAX_BYTES:
+        raise AdminError("Fichier trop volumineux (10 Mo maximum).")
+    try:
+        content = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise AdminError("Le fichier doit être encodé en UTF-8.") from exc
+    if not content.strip():
+        raise AdminError("Fichier vide.")
+
+    sha = hashlib.sha256(raw).hexdigest()
+    rel = f"documents/{user_id}/{sha}{suffix}"
+    dest = Path(storage_dir) / rel
+    dest.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if not dest.exists():
+        tmp = dest.with_suffix(dest.suffix + ".tmp")
+        tmp.write_bytes(raw)
+        os.chmod(tmp, 0o600)
+        tmp.replace(dest)
+
+    with user_session(user_id, api) as s:
+        doc_id = s.execute(
+            text(
+                "insert into app.documents (user_id, title, source_uri, mime_type, sha256, size_bytes, storage_path) "
+                "values (:u, :t, :src, :m, :h, :n, :p) "
+                "on conflict (user_id, sha256) do update set title = excluded.title "
+                "returning id"
+            ),
+            {"u": user_id, "t": (title or path.stem)[:500], "src": f"file:{path.name}",
+             "m": ALLOWED.get(suffix) or mimetypes.guess_type(path.name)[0], "h": sha,
+             "n": len(raw), "p": rel},
+        ).scalar_one()
+        n = index_document(s, user_id, doc_id, content, embedder)
+        s.execute(
+            text("insert into app.audit_log (user_id, action, target_type, target_id) "
+                 "values (:u, 'document.ingest', 'document', :d)"),
+            {"u": user_id, "d": doc_id},
+        )
+    return doc_id, n
+
+
+def main(argv: Sequence[str] | None = None, admin: Engine | None = None, api: Engine | None = None, embedder=None) -> int:
+    parser = argparse.ArgumentParser(prog="cli.ingest")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("add")
+    a.add_argument("--email", required=True)
+    a.add_argument("--file", required=True, type=Path)
+    a.add_argument("--title")
+    s = sub.add_parser("search")
+    s.add_argument("--email", required=True)
+    s.add_argument("query")
+    s.add_argument("-k", type=int, default=5)
+    li = sub.add_parser("list")
+    li.add_argument("--email", required=True)
+    args = parser.parse_args(argv)
+
+    from database.session import get_engine, user_session
+    from orchestrator.tools import execute_tool
+    from rag.embeddings import EmbeddingError, get_embedder
+
+    try:
+        own_admin = admin is None
+        admin = admin or admin_engine()
+        try:
+            user_id = resolve_user(admin, args.email)
+        finally:
+            if own_admin:
+                admin.dispose()
+        api = api or get_engine()
+
+        if args.cmd == "add":
+            doc_id, n = add_document(api, user_id, args.file, args.title, embedder or get_embedder(), settings.storage_dir)
+            print(f"Document {doc_id} indexé : {n} fragment(s).")
+        elif args.cmd == "list":
+            with user_session(user_id, api) as sess:
+                rows = sess.execute(text(
+                    "select d.id, d.title, d.status, count(c.id) from app.documents d "
+                    "left join app.document_chunks c on c.document_id = d.id "
+                    "group by d.id order by d.created_at")).all()
+            for doc_id, title, status, n in rows:
+                print(f"{doc_id}  {status:8}  {n:4} fragment(s)  {title}")
+        else:
+            r = execute_tool(api, user_id, "knowledge.search", {"query": args.query, "k": args.k})
+            if r.status != "succeeded":
+                print(f"Erreur : {r.error}", file=sys.stderr)
+                return 1
+            for h in r.result["hits"]:
+                excerpt = " ".join(h["content"].split())[:160]
+                print(f"[{h['score']:.3f}] {h['title']} #{h['chunk_index']} : {excerpt}")
+    except (AdminError, EmbeddingError, OSError) as exc:
+        print(f"Erreur : {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

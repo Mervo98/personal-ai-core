@@ -30,7 +30,10 @@ def _check_dim(embedder: Embedder, vectors: list[list[float]]) -> None:
 
 def index_document(session: Session, user_id: UUID, document_id: UUID, content: str, embedder: Embedder) -> int:
     """(Ré)indexe un document : remplace ses fragments, passe le statut à `ingested`."""
-    chunks = chunk_text(content)
+    title = session.execute(text("select title from app.documents where id = :d"), {"d": document_id}).scalar_one_or_none()
+    if title is None:
+        raise LookupError("Document introuvable pour cet utilisateur.")
+    chunks = chunk_text(content, title=title)
     if not chunks:
         raise ValueError("Document vide.")
     vectors = embedder.embed([c.content for c in chunks])

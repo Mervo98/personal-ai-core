@@ -1,0 +1,56 @@
+# Personal AI Core : worker d'embeddings bge-m3 sur 127.0.0.1:8766 (ARCHITECTURE.md §13)
+# Installation (root) : /opt/cyber-ai/deploy/install_service.sh
+[Unit]
+Description=Personal AI Core embedder (bge-m3, CPU)
+After=network.target
+Before=personal-ai-core.service
+
+[Service]
+Type=exec
+User=cyberai
+Group=cyberai
+WorkingDirectory=/opt/cyber-ai/backend
+Environment=HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME=/tmp/hf XDG_CACHE_HOME=/tmp/cache TOKENIZERS_PARALLELISM=false
+Environment=OMP_NUM_THREADS=4 MKL_NUM_THREADS=4
+ExecStart=/opt/cyber-ai/.venv/bin/uvicorn embedder.server:app --host 127.0.0.1 --port 8766 --workers 1 --no-server-header --log-level info
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=120
+TimeoutStopSec=30
+UMask=0077
+
+# Ressources : le VPS est partagé (Odoo, Prefecto, Asinou)
+MemoryHigh=3G
+MemoryMax=4G
+CPUQuota=400%
+Nice=5
+
+# Durcissement
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RemoveIPC=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+InaccessiblePaths=-/opt/odoo -/opt/prefecto -/opt/asinou -/opt/cyber-ai/storage
+
+[Install]
+WantedBy=multi-user.target
