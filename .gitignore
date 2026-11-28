@@ -22,8 +22,12 @@ htmlcov/
 # Documents et données privées
 storage/*
 !storage/**/.gitkeep
-knowledge/*
-!knowledge/**/.gitkeep
+knowledge/*/
+!knowledge/cybersecurity/
+!knowledge/finance/
+!knowledge/programming/
+!knowledge/entrepreneurship/
+!knowledge/general/
 sandbox/*
 training/datasets/*
 

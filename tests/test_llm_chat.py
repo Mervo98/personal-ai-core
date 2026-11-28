@@ -184,6 +184,7 @@ def test_system_prompt_has_today_and_small_talk_rule():
     system = chat.build_messages("x", [], [])[0]["content"]
     assert str(date.today().year) in system and chat._MONTHS[date.today().month - 1] in system
     assert "ça va ?" in system and "{today}" not in system
+    assert "cybersécurité" in system and "pentest" in system
 
 
 @pytest.mark.db

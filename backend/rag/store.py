@@ -60,18 +60,24 @@ def index_document(session: Session, user_id: UUID, document_id: UUID, content: 
     return len(chunks)
 
 
-def search(session: Session, query: str, embedder: Embedder, k: int = 5) -> list[SearchHit]:
+def search(session: Session, query: str, embedder: Embedder, k: int = 5,
+           domain: str | None = None) -> list[SearchHit]:
     [vector] = embedder.embed([query])
     _check_dim(embedder, [vector])
+    where = "c.embedding_model = :m"
+    params: dict = {"q": to_pgvector(vector), "m": embedder.model_name, "k": k}
+    if domain:
+        where += " and d.domain = cast(:domain as app.knowledge_domain)"
+        params["domain"] = domain
     rows = session.execute(
         text(
             "select c.id, c.document_id, d.title, c.chunk_index, c.content, "
             "       1 - (c.embedding operator(extensions.<=>) cast(:q as extensions.vector)) as score "
-            "from app.document_chunks c join app.documents d on d.id = c.document_id "
-            "where c.embedding_model = :m "
+            f"from app.document_chunks c join app.documents d on d.id = c.document_id "
+            f"where {where} "
             "order by c.embedding operator(extensions.<=>) cast(:q as extensions.vector) "
             "limit :k"
         ),
-        {"q": to_pgvector(vector), "m": embedder.model_name, "k": k},
+        params,
     ).all()
     return [SearchHit(*r[:5], score=float(r[5])) for r in rows]

@@ -133,3 +133,69 @@ def test_chunks_rls_forced(requires_vector, mig_engine):
     with mig_engine.connect() as c:
         row = c.execute(text("select relrowsecurity, relforcerowsecurity from pg_class where oid = 'app.document_chunks'::regclass")).one()
     assert tuple(row) == (True, True)
+
+
+def _new_document_with_domain(engine, uid, title, body, embedder, domain="general"):
+    from rag.store import index_document
+
+    with user_session(uid, engine) as s:
+        doc = s.execute(
+            text(
+                "insert into app.documents (user_id, title, mime_type, sha256, size_bytes, storage_path, domain) "
+                "values (:u, :t, 'text/plain', :h, :n, :p, cast(:dom as app.knowledge_domain)) returning id"
+            ),
+            {"u": uid, "t": title, "h": uuid.uuid4().hex * 2, "n": len(body),
+             "p": f"documents/{uuid.uuid4()}.txt", "dom": domain},
+        ).scalar_one()
+        index_document(s, uid, doc, body, embedder)
+    return doc
+
+
+@pytest.mark.db
+def test_search_filters_by_domain(requires_vector, api_engine, two_users, hashing):
+    alice = two_users[0]
+    _new_document_with_domain(api_engine, alice, "OWASP Top 10", "Injection SQL est la faille numéro un.", hashing, "cybersecurity")
+    _new_document_with_domain(api_engine, alice, "Comptabilité", "Le bilan comptable résume les actifs.", hashing, "finance")
+    r = tools.execute_tool(api_engine, alice, "knowledge.search", {"query": "injection SQL", "k": 10, "domain": "cybersecurity"})
+    assert r.status == "succeeded"
+    titles = {h["title"] for h in r.result["hits"]}
+    assert "OWASP Top 10" in titles
+    assert "Comptabilité" not in titles
+
+
+@pytest.mark.db
+def test_search_without_domain_returns_all(requires_vector, api_engine, two_users, hashing):
+    alice = two_users[0]
+    _new_document_with_domain(api_engine, alice, "Cyber doc", "Buffer overflow exploitation.", hashing, "cybersecurity")
+    _new_document_with_domain(api_engine, alice, "Finance doc", "Analyse fondamentale des actions.", hashing, "finance")
+    r = tools.execute_tool(api_engine, alice, "knowledge.search", {"query": "analyse", "k": 10})
+    assert r.status == "succeeded"
+    assert len(r.result["hits"]) >= 1
+
+
+@pytest.mark.db
+def test_search_invalid_domain(requires_vector, api_engine, two_users, hashing):
+    r = tools.execute_tool(api_engine, two_users[0], "knowledge.search", {"query": "test", "domain": "invalid"})
+    assert r.status == "succeeded" and "error" in r.result
+
+
+def test_domain_field_optional():
+    args = tools.KnowledgeSearchArgs.model_validate({"query": "test"})
+    assert args.domain is None
+    args2 = tools.KnowledgeSearchArgs.model_validate({"query": "test", "domain": "cybersecurity"})
+    assert args2.domain == "cybersecurity"
+
+
+def test_import_url_tool_registered():
+    names = {s["name"] for s in tools.tool_specs()}
+    assert "knowledge.import_url" in names
+    spec = next(s for s in tools.tool_specs() if s["name"] == "knowledge.import_url")
+    assert "url" in spec["parameters"]["properties"]
+    assert "domain" in spec["parameters"]["properties"]
+
+
+def test_import_url_args_validation():
+    args = tools.KnowledgeImportURLArgs.model_validate({"url": "https://example.com/page"})
+    assert args.domain == "general" and args.title is None
+    with pytest.raises(ValidationError):
+        tools.KnowledgeImportURLArgs.model_validate({"url": "x"})  # too short

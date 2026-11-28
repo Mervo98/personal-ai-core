@@ -117,16 +117,23 @@ def execute_tool(engine: Engine, user_id: UUID, name: str, raw_args: Any,
 # ---------------------------------------------------------------------------
 # Outils
 # ---------------------------------------------------------------------------
+VALID_DOMAINS = ("general", "cybersecurity", "finance", "programming", "entrepreneurship")
+
+
 class KnowledgeSearchArgs(ToolArgs):
     query: str = Field(min_length=1, max_length=2000, description="Question ou mots-clés")
     k: int = Field(default=5, ge=1, le=20, description="Nombre de fragments à renvoyer")
+    domain: str | None = Field(default=None, description="Filtrer par domaine (cybersecurity, finance, programming, entrepreneurship)")
 
 
 def _knowledge_search(session: Session, user_id: UUID, args: KnowledgeSearchArgs) -> dict:
     from rag.embeddings import get_embedder
     from rag.store import search
 
-    hits = search(session, args.query, get_embedder(), args.k)
+    domain = args.domain
+    if domain and domain not in VALID_DOMAINS:
+        return {"error": f"Domaine inconnu : {domain}. Valeurs possibles : {', '.join(VALID_DOMAINS)}"}
+    hits = search(session, args.query, get_embedder(), args.k, domain=domain)
     return {
         "hits": [
             {"document_id": str(h.document_id), "title": h.document_title,
@@ -141,4 +148,34 @@ register(Tool(
     description="Recherche sémantique dans les documents de l'utilisateur.",
     args_model=KnowledgeSearchArgs,
     run=_knowledge_search,
+))
+
+
+class KnowledgeImportURLArgs(ToolArgs):
+    url: str = Field(min_length=10, max_length=2000, description="URL de la page à importer")
+    title: str | None = Field(default=None, max_length=500, description="Titre du document (sinon déduit de l'URL)")
+    domain: str = Field(default="general", description="Domaine : cybersecurity, finance, programming, entrepreneurship, general")
+
+
+def _knowledge_import_url(session: Session, user_id: UUID, args: KnowledgeImportURLArgs) -> dict:
+    from cli.ingest import import_url, AdminError, VALID_DOMAINS
+    from database.session import get_engine
+    from rag.embeddings import get_embedder
+    from core.config import settings
+
+    if args.domain not in VALID_DOMAINS:
+        return {"error": f"Domaine inconnu : {args.domain}"}
+    try:
+        doc_id, n = import_url(get_engine(), user_id, args.url, args.title, get_embedder(),
+                                settings.storage_dir, domain=args.domain)
+        return {"document_id": str(doc_id), "chunks": n, "domain": args.domain}
+    except AdminError as exc:
+        return {"error": str(exc)}
+
+
+register(Tool(
+    name="knowledge.import_url",
+    description="Importe une page web ou un PDF depuis une URL dans les documents de l'utilisateur.",
+    args_model=KnowledgeImportURLArgs,
+    run=_knowledge_import_url,
 ))

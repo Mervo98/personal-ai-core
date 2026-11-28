@@ -90,6 +90,25 @@ def test_remove_document(requires_vector, user, storage, api_engine, tmp_path):
         ingest.remove_document(api_engine, uid, doc, str(storage))
 
 
+def test_add_with_domain(requires_vector, user, storage, api_engine, tmp_path):
+    email, uid, admin = user
+    f = tmp_path / "owasp.md"
+    f.write_text("# OWASP\n\nInjection SQL est la première faille.", encoding="utf-8")
+    doc, n = ingest.add_document(api_engine, uid, f, "OWASP Top 10", HashingEmbedder(), str(storage),
+                                  domain="cybersecurity")
+    with user_session(uid, api_engine) as s:
+        domain = s.execute(text("select domain::text from app.documents where id = :d"), {"d": doc}).scalar_one()
+    assert domain == "cybersecurity"
+
+
+def test_add_invalid_domain(requires_vector, user, storage, api_engine, tmp_path):
+    _, uid, _ = user
+    f = tmp_path / "x.txt"
+    f.write_text("contenu", encoding="utf-8")
+    with pytest.raises(AdminError, match="Domaine inconnu"):
+        ingest.add_document(api_engine, uid, f, None, HashingEmbedder(), str(storage), domain="invalid")
+
+
 def test_cannot_remove_others_document(requires_vector, user, storage, api_engine, tmp_path, two_users):
     _, uid, _ = user
     f = tmp_path / "b.txt"
