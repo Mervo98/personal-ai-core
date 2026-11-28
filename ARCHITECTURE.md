@@ -204,7 +204,7 @@ Relancer l'étape 0 : 8 tables dans `app`, RLS activée et forcée partout,
 | `backend/migrations/versions/0002_admin_audit.py` | INSERT dans `audit_log` pour le migrator |
 | `backend/cli/admin.py` | Administration des utilisateurs (§10) |
 | `deploy/systemd/personal-ai-core.service`, `deploy/install_service.sh` | Service de l'API (§11) |
-| `tests/` | 65 tests (30 sans base, 35 sur base `*_test`) |
+| `tests/` | 91 tests (dont 5 nécessitant pgvector) |
 | `.claude/settings.json` | Interdit à Claude Code la lecture de `.env` et `/etc/cyber-ai` |
 
 Pour lancer les tests sans exporter de mot de passe : `PAI_TEST_FROM_ENV=1 .venv/bin/python -m pytest -q`
@@ -247,3 +247,40 @@ sudo bash /opt/cyber-ai/deploy/install_service.sh              # installer / red
 sudo bash /opt/cyber-ai/deploy/install_service.sh --uninstall  # retour arrière
 journalctl -u personal-ai-core -f                              # journaux
 ```
+
+## 12. Phase 2 : RAG (branche `phase2-rag`)
+
+**Statut** : code et tests prêts ; fusion dans `main` et application en
+production après installation de pgvector et tests verts sur `*_test`.
+
+| Élément | Choix |
+|---|---|
+| Extension | pgvector 0.6.0 (paquet Ubuntu `postgresql-16-pgvector`), dans `extensions` |
+| Table | `app.document_chunks` : fragment, `embedding vector(1024)`, `embedding_model` ; RLS forcée ; FK `(document_id, user_id)` |
+| Index | HNSW, distance cosinus (`vector_cosine_ops`) |
+| Droits API | SELECT, INSERT, DELETE (pas d'UPDATE : on réindexe) |
+| Découpage | `rag/chunking.py` : paragraphes regroupés jusqu'à 1 500 caractères, chevauchement de 200 |
+| Modèle cible | `BAAI/bge-m3` (multilingue, 1024 dimensions), **local** : aucun texte ne quitte le VPS |
+| Fournisseurs | `EMBEDDING_PROVIDER` = `none` (défaut, refuse), `sentence_transformers`, `hashing` (tests, interdit en production) |
+| Outil | `knowledge.search` (`query` 1–2000 caractères, `k` 1–20), via `orchestrator/tools.py` |
+
+Registre d'outils (`orchestrator/tools.py`) : liste blanche, arguments validés
+par pydantic (`extra="forbid"`), exécution dans `user_session()`, chaque appel
+journalisé dans `app.tool_calls` (`rejected`, `succeeded`, `failed`), erreurs
+internes jamais renvoyées au modèle.
+
+Recherche : filtrée par la RLS **après** le parcours HNSW. Avec peu
+d'utilisateurs, c'est sans effet ; au-delà, augmenter `hnsw.ef_search` ou
+partitionner par utilisateur.
+
+Limites connues : changer de modèle de dimension différente impose une
+nouvelle migration et une réindexation. Charger bge-m3 coûte environ 2,5 Go
+de RAM par processus : il ira dans un worker d'embeddings dédié plutôt que
+dans chaque worker uvicorn.
+
+Déploiement :
+1. root : `apt-get install -y postgresql-16-pgvector` (pas de redémarrage de PostgreSQL).
+2. root : `sql/02_pgvector_superuser.sql` (voir son en-tête).
+3. `PAI_TEST_FROM_ENV=1 .venv/bin/python -m pytest -q` → 91 passed, 0 skipped.
+4. Fusion de `phase2-rag` dans `main`, puis `alembic upgrade head` (0003).
+5. Choix et installation du modèle d'embeddings (torch CPU + sentence-transformers, ~3 Go).

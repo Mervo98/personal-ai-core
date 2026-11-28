@@ -5,18 +5,24 @@ from sqlalchemy.exc import DBAPIError
 
 pytestmark = pytest.mark.db
 
-EXPECTED = {"users", "conversations", "messages", "memories", "documents", "secrets", "tool_calls", "audit_log"}
+PHASE1 = {"users", "conversations", "messages", "memories", "documents", "secrets", "tool_calls", "audit_log"}
+
+
+@pytest.fixture
+def EXPECTED(vector_available):
+    return PHASE1 | ({"document_chunks"} if vector_available else set())
 
 
 def test_alembic_at_head(migrated, mig_engine):
     from alembic.script import ScriptDirectory
 
-    head = ScriptDirectory.from_config(migrated).get_current_head()
+    target = migrated.attributes["target"]
+    expected = ScriptDirectory.from_config(migrated).get_current_head() if target == "head" else target
     with mig_engine.connect() as c:
-        assert c.execute(text("select version_num from public.alembic_version")).scalar_one() == head
+        assert c.execute(text("select version_num from public.alembic_version")).scalar_one() == expected
 
 
-def test_tables_exist_with_rls_forced(mig_engine):
+def test_tables_exist_with_rls_forced(mig_engine, EXPECTED):
     with mig_engine.connect() as c:
         rows = c.execute(
             text(
@@ -76,6 +82,6 @@ def test_downgrade_then_upgrade_is_clean(migrated, mig_engine):
     command.downgrade(migrated, "base")
     with mig_engine.connect() as c:
         assert c.execute(text("select to_regnamespace('app')")).scalar_one() is None
-    command.upgrade(migrated, "head")
+    command.upgrade(migrated, migrated.attributes["target"])
     with mig_engine.connect() as c:
         assert c.execute(text("select to_regnamespace('app')")).scalar_one() is not None
