@@ -86,6 +86,27 @@ def add_document(api: Engine, user_id: UUID, path: Path, title: str | None, embe
     return doc_id, n
 
 
+def remove_document(api: Engine, user_id: UUID, document_id: UUID, storage_dir: str) -> None:
+    """Supprime un document de l'utilisateur, ses fragments (cascade) et son fichier."""
+    from database.session import user_session
+
+    with user_session(user_id, api) as s:
+        path = s.execute(text("delete from app.documents where id = :d returning storage_path"),
+                         {"d": document_id}).scalar_one_or_none()
+        if path is None:
+            raise AdminError("Document introuvable.")
+        still_used = s.execute(text("select 1 from app.documents where storage_path = :p"), {"p": path}).first()
+        s.execute(
+            text("insert into app.audit_log (user_id, action, target_type, target_id) "
+                 "values (:u, 'document.remove', 'document', :d)"),
+            {"u": user_id, "d": document_id},
+        )
+    root = Path(storage_dir).resolve()
+    target = (root / path).resolve()
+    if not still_used and root in target.parents and target.is_file():
+        target.unlink()
+
+
 def main(argv: Sequence[str] | None = None, admin: Engine | None = None, api: Engine | None = None, embedder=None) -> int:
     parser = argparse.ArgumentParser(prog="cli.ingest")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -99,6 +120,9 @@ def main(argv: Sequence[str] | None = None, admin: Engine | None = None, api: En
     s.add_argument("-k", type=int, default=5)
     li = sub.add_parser("list")
     li.add_argument("--email", required=True)
+    rm = sub.add_parser("remove")
+    rm.add_argument("--email", required=True)
+    rm.add_argument("--document-id", required=True, type=UUID)
     args = parser.parse_args(argv)
 
     from database.session import get_engine, user_session
@@ -115,7 +139,10 @@ def main(argv: Sequence[str] | None = None, admin: Engine | None = None, api: En
                 admin.dispose()
         api = api or get_engine()
 
-        if args.cmd == "add":
+        if args.cmd == "remove":
+            remove_document(api, user_id, args.document_id, settings.storage_dir)
+            print(f"Document {args.document_id} supprimé (fragments et fichier inclus).")
+        elif args.cmd == "add":
             doc_id, n = add_document(api, user_id, args.file, args.title, embedder or get_embedder(), settings.storage_dir)
             print(f"Document {doc_id} indexé : {n} fragment(s).")
         elif args.cmd == "list":
