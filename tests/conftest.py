@@ -32,9 +32,29 @@ def alembic_config(migration_url: str, *x_args: str) -> Config:
     return cfg
 
 
+def _urls_from_dotenv() -> tuple[str | None, str | None]:
+    """PAI_TEST_FROM_ENV=1 : reprend les URL de .env en remplaçant la base par
+    <base>_test, pour ne jamais exporter de mot de passe dans le shell."""
+    from core.config import settings
+
+    out = []
+    for secret in (settings.migration_database_url, settings.database_url):
+        if secret is None:
+            out.append(None)
+            continue
+        url = to_sqlalchemy_url(secret.get_secret_value())
+        name = url.database or ""
+        if not name.endswith("_test"):
+            url = url.set(database=f"{name}_test")
+        out.append(url.render_as_string(hide_password=False))
+    return out[0], out[1]
+
+
 def _test_urls() -> tuple[str, str]:
     mig = os.environ.get("TEST_MIGRATION_DATABASE_URL")
     api = os.environ.get("TEST_DATABASE_URL")
+    if (not mig or not api) and os.environ.get("PAI_TEST_FROM_ENV") == "1":
+        mig, api = _urls_from_dotenv()
     if not mig or not api:
         pytest.skip("TEST_MIGRATION_DATABASE_URL / TEST_DATABASE_URL non définies")
     for raw in (mig, api):
