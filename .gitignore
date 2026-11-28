@@ -1,0 +1,42 @@
+# Secrets et configurations locales
+.env
+.env.*
+!.env.example
+
+# Environnement Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+# Tests et caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Journaux
+*.log
+
+# Documents et données privées
+storage/*
+!storage/**/.gitkeep
+knowledge/*
+!knowledge/**/.gitkeep
+sandbox/*
+training/datasets/*
+
+# Modèles et poids volumineux
+*.safetensors
+*.gguf
+*.bin
+*.pt
+*.pth
+*.onnx
+*.ckpt
+
+# Artefacts d'entraînement
+models/registry/*
+training/experiments/*
+training/adapters/*
