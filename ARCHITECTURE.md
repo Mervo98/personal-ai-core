@@ -1,0 +1,205 @@
+# Personal AI Core — Architecture (phase 1)
+
+> **Origine du document.** Reconstruit sur le VPS le 28/11/2026 : la version
+> conçue hors VPS n'avait jamais été poussée sur GitHub. Les décisions
+> ci-dessous sont celles de cette reconstruction ; tout écart avec la version
+> d'origine doit être tranché ici, puis dans une nouvelle migration.
+
+## 1. Périmètre et principes
+
+Plateforme d'IA personnelle et privée, auto-hébergée sur un VPS partagé avec
+d'autres applications (Odoo, Prefecto, Asinou) **auxquelles elle ne touche jamais**.
+
+Principes non négociables :
+
+1. **Moindre privilège** : un rôle PostgreSQL par usage ; l'API n'a que du DML.
+2. **Isolation par utilisateur en base** (RLS forcée), pas seulement dans le code.
+3. **Le modèle d'IA n'exécute jamais de SQL.** Il propose des appels d'*outils
+   typés* ; l'orchestrateur les valide, les exécute avec le rôle de l'API et
+   les journalise dans `app.tool_calls`.
+4. **Secrets hors du dépôt** : `.env` (600, ignoré par git) et `/etc/cyber-ai/`.
+   Aucune URL de connexion complète n'est écrite dans un fichier suivi, un log
+   ou une sortie de commande.
+5. **Tout changement de schéma = migration Alembic relue**, testée sur une
+   base `*_test` avant application.
+
+## 2. Hébergement
+
+| Élément | Valeur |
+|---|---|
+| Compte système | `cyberai` (sans sudo, shell nologin, home `/var/lib/cyberai`) |
+| Code | `/opt/cyber-ai` (venv `.venv`, Python 3.12) |
+| API | FastAPI/uvicorn, `127.0.0.1:8765` uniquement (jamais exposée directement) |
+| Base | PostgreSQL 16, `127.0.0.1:5432`, bases `personal_ai_core` et `personal_ai_core_test` |
+| Git | `git@github.com:Mervo98/personal-ai-core.git`, clé `~/.ssh/id_ed25519_github` |
+
+## 3. Rôles PostgreSQL
+
+| Rôle | Attributs | Usage |
+|---|---|---|
+| `postgres` | superuser | Uniquement `sql/00_roles_superuser.sql` (rôles, propriété, extensions, base de test). Lancé par un administrateur. |
+| `personal_ai_migrator` | LOGIN, NOSUPERUSER, NOCREATEDB, NOCREATEROLE, NOBYPASSRLS, limite 5 connexions | Propriétaire des bases, des schémas `public`, `extensions`, `app`. **Seul rôle utilisé par Alembic** (`MIGRATION_DATABASE_URL`). |
+| `personal_ai_user` | LOGIN, NOINHERIT, NOSUPERUSER, NOBYPASSRLS, limite 20, `statement_timeout=30s` | Rôle de l'API (`DATABASE_URL`). DML seul sur `app.*`, soumis à la RLS. Ne possède aucun objet, ne peut rien créer. |
+
+Garde-fous dans le code :
+- `migrations/env.py` refuse toute URL dont le rôle n'est pas `personal_ai_migrator`,
+  refuse `MIGRATION_DATABASE_URL == DATABASE_URL`, et revérifie `current_user`
+  et `rolsuper` après connexion.
+- `database/session.py` refuse au premier `connect` tout rôle autre que
+  `personal_ai_user`, ou superuser, ou BYPASSRLS.
+
+Schémas :
+- `public` : propriété du migrator, `CREATE` retiré à tous ; ne contient que `alembic_version` (illisible par l'API).
+- `extensions` : `pgcrypto`, `citext` ; `USAGE` seul pour l'API.
+- `app` : toutes les tables métier.
+- `search_path` de la base : `app, extensions`.
+
+## 4. Schéma `app` et RLS
+
+| Table | Contenu | Droits de l'API |
+|---|---|---|
+| `users` | email (citext, unique), display_name, is_active | SELECT (sa ligne), UPDATE `display_name` seulement. Création par le migrator. |
+| `conversations` | titre, archivage | SELECT/INSERT/UPDATE/DELETE |
+| `messages` | rôle (`system/user/assistant/tool`), contenu, metadata jsonb, token_count | idem |
+| `memories` | mémoire long terme (`fact/preference/instruction/summary`), importance 1–5, expiration | idem |
+| `documents` | métadonnées des fichiers (sha256, taille, chemin relatif sous `storage/`) | idem |
+| `secrets` | secrets chiffrés (voir §5) | idem |
+| `tool_calls` | appels d'outils typés : nom, arguments, résultat, statut | SELECT/INSERT/UPDATE (pas de DELETE) |
+| `audit_log` | journal d'audit | SELECT/INSERT seulement (ajout seul) |
+
+RLS :
+- Activée **et forcée** (`FORCE ROW LEVEL SECURITY`) sur toutes les tables.
+- Utilisateur courant : `app.current_user_id()` lit `app.user_id`, positionné
+  par l'API **par transaction** (`set_config(..., true)`) dans
+  `database.session.user_session(user_id)`. Pas de contexte → aucune ligne.
+- Politique `<table>_owner` : `USING` et `WITH CHECK` sur `user_id = app.current_user_id()`
+  (sur `users` : `id = ...`). Impossible de lire, écrire ou réattribuer une ligne d'autrui.
+- Clés étrangères composites `(id, user_id)` : un message ne peut pas pointer
+  vers la conversation d'un autre utilisateur, même par un identifiant deviné.
+- `users_admin` : le migrator voit `app.users` pour l'administration.
+
+Contraintes notables : `tool_name` et `action` sont des identifiants
+(`^[a-z][a-z0-9_.]+$`), `storage_path` ne peut être ni absolu ni contenir `..`,
+les jsonb sont des objets, `sha256` est en hexadécimal.
+
+**Reporté en phase 2** : embeddings et RAG (`vector`). pgvector **n'est pas
+installé** sur le VPS (`postgresql-16-pgvector` requiert root).
+
+## 5. Chiffrement
+
+- **Applicatif, AES-256-GCM** (`backend/core/crypto.py`, bibliothèque `cryptography`).
+  La clé ne passe jamais par PostgreSQL : `pgp_sym_encrypt` exposerait la clé
+  dans le texte des requêtes et donc potentiellement dans les journaux.
+- Clé : `DATA_ENCRYPTION_KEY` (32 octets, base64 urlsafe), **distincte** de
+  `APP_SECRET_KEY`. Version : `DATA_ENCRYPTION_KEY_VERSION` (stockée dans
+  `secrets.key_version`, ce qui permet la rotation : l'ancienne clé déchiffre,
+  la nouvelle chiffre).
+- Nonce aléatoire de 12 octets par chiffrement ; **AAD = (user_id, nom du secret)** :
+  un chiffré recopié sur une autre ligne ou un autre utilisateur ne se déchiffre pas.
+- Phase 1 : seuls `app.secrets` sont chiffrés. Messages et mémoires restent en
+  clair en base (recherche plein texte et RAG nécessaires) ; leur protection
+  repose sur la RLS, les droits, l'écoute locale et le chiffrement du disque.
+  À réévaluer en phase 2.
+- `pgcrypto` est installé pour `digest()` et les besoins futurs, pas pour les secrets.
+
+## 6. Configuration (`.env`)
+
+| Variable | Obligatoire | Rôle |
+|---|---|---|
+| `APP_SECRET_KEY` | oui | Signature applicative |
+| `DATABASE_URL` | oui (API) | Rôle `personal_ai_user` |
+| `MIGRATION_DATABASE_URL` | oui (migrations) | Rôle `personal_ai_migrator` |
+| `DATA_ENCRYPTION_KEY` | oui (dès qu'un secret est stocké) | Clé AES-256-GCM |
+| `DATA_ENCRYPTION_KEY_VERSION` | non (1) | Version de la clé courante |
+
+Toutes sont des `SecretStr` (jamais affichées par `repr`). Tests :
+`TEST_MIGRATION_DATABASE_URL`, `TEST_DATABASE_URL` (base `*_test` obligatoire).
+
+## 7. Orchestrateur et outils (cible)
+
+```
+utilisateur → API (FastAPI) → orchestrateur → modèle
+                                   │  propose {tool_name, arguments}
+                                   ▼
+                          registre d'outils typés (pydantic)
+                                   │  validation, autorisation
+                                   ▼
+                user_session(user_id) → SQLAlchemy (personal_ai_user, RLS)
+                                   │
+                                   ▼
+                          app.tool_calls + app.audit_log
+```
+
+Le modèle ne reçoit ni connexion, ni SQL, ni secret déchiffré.
+
+## 8. Procédure de déploiement
+
+Toutes les commandes SQL de diagnostic sont en lecture seule
+(`PGOPTIONS='-c default_transaction_read_only=on'`) et limitées aux objets
+`personal_ai*` et aux catalogues système.
+
+### Étape 0 — Diagnostic (lecture seule)
+1. Système et disque : `uname -a`, `df -h /`, `free -h`.
+2. Projet : arborescence sans `.venv`, `git status`, `git log`.
+3. Python : version du venv, `pip freeze` comparé à `backend/requirements.txt`.
+4. `.env` : présence (sans valeur) des variables du §6.
+5. API : écoute sur 8765, `curl http://127.0.0.1:8765/health`.
+6. PostgreSQL : rôles et bases `personal_ai*`, schémas, extensions, tables,
+   RLS, `alembic_version`.
+7. `alembic current`, `alembic history`.
+
+### Étape 1 — Préparation superuser (administrateur, une fois)
+```bash
+sudo -u postgres psql -v ON_ERROR_STOP=1 -f /opt/cyber-ai/sql/00_roles_superuser.sql
+sudo -u postgres psql -c '\password personal_ai_migrator'
+```
+Effets : crée `personal_ai_migrator` et `personal_ai_core_test`, transfère la
+propriété des deux bases au migrator, retire `CREATE` sur `public`, crée le
+schéma `extensions` avec `pgcrypto` et `citext`.
+Retour arrière : `sql/00_rollback_superuser.sql` (après `alembic downgrade base`).
+
+### Étape 2 — Configuration (propriétaire du VPS)
+Ajouter dans `/opt/cyber-ai/.env`, sans jamais afficher le fichier :
+`MIGRATION_DATABASE_URL` (rôle migrator, base `personal_ai_core`) et
+`DATA_ENCRYPTION_KEY`. Pour générer la clé sans l'afficher :
+```bash
+cd /opt/cyber-ai && printf 'DATA_ENCRYPTION_KEY=%s\n' "$(.venv/bin/python -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')" >> .env
+```
+
+### Étape 3 — Tests sur `personal_ai_core_test`
+```bash
+cd /opt/cyber-ai
+export TEST_MIGRATION_DATABASE_URL=...   # migrator, base personal_ai_core_test
+export TEST_DATABASE_URL=...             # personal_ai_user, base personal_ai_core_test
+.venv/bin/python -m pytest -q            # attendu : 54 passed, 0 skipped
+```
+Les fixtures refusent (`pytest.exit`) toute base dont le nom ne finit pas par `_test`.
+
+### Étape 4 — Relecture puis application
+```bash
+cd /opt/cyber-ai/backend
+../.venv/bin/alembic upgrade head --sql | less     # relecture (= sql/01_phase1_schema.sql)
+../.venv/bin/alembic upgrade head
+../.venv/bin/alembic current                        # 0001_phase1 (head)
+```
+Retour arrière : `alembic downgrade base` (refusé si `app.users` contient des
+données, sauf `-x allow_data_loss=yes`).
+
+### Étape 5 — Vérification
+Relancer l'étape 0 : 8 tables dans `app`, RLS activée et forcée partout,
+`personal_ai_user` ne possède rien.
+
+## 9. Fichiers
+
+| Fichier | Rôle |
+|---|---|
+| `sql/00_roles_superuser.sql` + `00_per_database.inc.sql` | Préparation superuser, idempotente |
+| `sql/00_rollback_superuser.sql` | Retour arrière de l'étape 1 |
+| `sql/01_phase1_schema.sql` | SQL généré par `alembic --sql`, pour relecture |
+| `backend/migrations/versions/0001_phase1.py` | **Source de vérité** du schéma |
+| `backend/migrations/env.py` | Alembic, rôle migrator imposé |
+| `backend/database/session.py` | Moteur de l'API, `user_session()` |
+| `backend/database/urls.py` | Normalisation et description sûre des URL |
+| `backend/core/crypto.py` | AES-256-GCM |
+| `tests/` | 54 tests (27 sans base, 27 sur base `*_test`) |
+| `.claude/settings.json` | Interdit à Claude Code la lecture de `.env` et `/etc/cyber-ai` |
