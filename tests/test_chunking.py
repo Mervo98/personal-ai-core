@@ -61,7 +61,7 @@ def test_no_embedder_configured(monkeypatch):
     import rag.embeddings as m
 
     monkeypatch.setattr(m, "_cached", None)
-    monkeypatch.delenv("EMBEDDING_PROVIDER", raising=False)
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "none")
     with pytest.raises(EmbeddingError):
         m.get_embedder()
 
