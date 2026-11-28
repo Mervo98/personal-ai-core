@@ -1,0 +1,28 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(/.env)",
+      "Read(/**/.env)",
+      "Read(/.env.local)",
+      "Read(/.env.production)",
+      "Read(/.env.development)",
+      "Read(/.env.test)",
+      "Edit(/.env)",
+      "Edit(/**/.env)",
+      "Write(/.env)",
+      "Write(/**/.env)",
+      "Read(//etc/cyber-ai/**)",
+      "Edit(//etc/cyber-ai/**)",
+      "Write(//etc/cyber-ai/**)",
+      "Read(~/.ssh/**)",
+      "Bash(cat .env*)",
+      "Bash(cat /opt/cyber-ai/.env*)",
+      "Bash(cat /etc/cyber-ai/*)",
+      "Bash(less .env*)",
+      "Bash(head .env*)",
+      "Bash(tail .env*)",
+      "Bash(env)",
+      "Bash(printenv*)"
+    ]
+  }
+}
