@@ -25,6 +25,7 @@ from orchestrator.tools import execute_tool, tool_specs
 
 MAX_TOOL_ROUNDS = 5
 MAX_HISTORY_CHARS = 1500
+MAX_TOOL_RESULT_CHARS = 3000
 
 SYSTEM_PROMPT = """Tu es l'assistant personnel et privé de l'utilisateur. Tu réponds en français, de façon claire et concise.
 Nous sommes le {today}.
@@ -187,10 +188,13 @@ def answer(engine: Engine, user_id: UUID, question: str, conversation_id: UUID |
             all_tool_calls.append(ToolCallInfo(tc["name"], tc["arguments"], result.tool_call_id, result.status))
 
             result_data = result.result if result.status == "succeeded" else {"error": result.error or "Échec"}
+            result_json = json.dumps(result_data, default=str)
+            if len(result_json) > MAX_TOOL_RESULT_CHARS:
+                result_json = result_json[:MAX_TOOL_RESULT_CHARS] + "…(tronqué)"
             messages.append({
                 "role": "tool",
                 "tool_call_id": tc["id"],
-                "content": json.dumps(result_data, default=str),
+                "content": result_json,
             })
 
             if tc["name"] == "knowledge.search" and result.status == "succeeded":

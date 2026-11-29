@@ -61,7 +61,8 @@ class OpenAICompatibleLLM:
         try:
             r = self._client.post("/v1/chat/completions", json=payload, headers=self._headers)
             if r.status_code != 200:
-                raise LLMError(f"Serveur LLM : HTTP {r.status_code}.")
+                detail = r.text[:200] if r.text else ""
+                raise LLMError(f"Serveur LLM : HTTP {r.status_code}. {detail}")
             data = r.json()
         except httpx.HTTPError as exc:
             raise LLMError("Serveur LLM injoignable ou trop lent.") from exc
