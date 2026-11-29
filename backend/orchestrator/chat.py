@@ -207,6 +207,10 @@ def answer(engine: Engine, user_id: UUID, question: str, conversation_id: UUID |
 
     # 4. Réponse finale
     if completion is None or completion.tool_calls:
+        messages.append({"role": "user",
+                         "content": "Maintenant, synthétise les résultats de tes outils et réponds "
+                                    "clairement à ma question en français. Pas de XML, pas de code, "
+                                    "juste ta réponse."})
         completion = llm.chat(messages, max_tokens=settings.llm_max_tokens,
                               temperature=settings.llm_temperature, on_token=on_token)
     elif on_token:

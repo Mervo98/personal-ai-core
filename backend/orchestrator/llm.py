@@ -13,6 +13,8 @@ from typing import Protocol
 import httpx
 
 _THINK = re.compile(r"<think>.*?</think>\s*", re.S)
+_TOOL_CALL = re.compile(r"<tool_call>.*?</tool_call>\s*", re.S)
+_TOOL_CALL_OPEN = re.compile(r"<tool_call>.*", re.S)
 
 
 class LLMError(RuntimeError):
@@ -127,6 +129,8 @@ class OpenAICompatibleLLM:
         except httpx.HTTPError as exc:
             raise LLMError("Serveur LLM injoignable ou trop lent.") from exc
         text = _THINK.sub("", "".join(parts)).strip()
+        text = _TOOL_CALL.sub("", text).strip()
+        text = _TOOL_CALL_OPEN.sub("", text).strip()
         if not text:
             raise LLMError("Réponse vide du modèle.")
         return Completion(

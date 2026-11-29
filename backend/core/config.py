@@ -46,7 +46,7 @@ class Settings(BaseSettings):
     # Modèle de langage (ARCHITECTURE.md §15) : serveur compatible OpenAI.
     llm_url: str = "http://127.0.0.1:8767"
     llm_model_name: str = "Qwen3.5-9B-Q4_K_M@3885219"
-    llm_max_tokens: int = 600
+    llm_max_tokens: int = 1200
     llm_temperature: float = 0.3
     llm_timeout_seconds: float = 600.0
     chat_context_chunks: int = 4
