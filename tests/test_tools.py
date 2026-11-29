@@ -199,3 +199,119 @@ def test_import_url_args_validation():
     assert args.domain == "general" and args.title is None
     with pytest.raises(ValidationError):
         tools.KnowledgeImportURLArgs.model_validate({"url": "x"})  # too short
+
+
+# ---------------------------------------------------------------------------
+# Outils mémoire
+# ---------------------------------------------------------------------------
+def test_memory_tools_registered():
+    names = {s["name"] for s in tools.tool_specs()}
+    assert {"memory.save", "memory.recall", "memory.list"} <= names
+
+
+def test_memory_save_args_validation():
+    args = tools.MemorySaveArgs.model_validate({"content": "test"})
+    assert args.kind == "fact" and args.importance == 3
+    with pytest.raises(ValidationError):
+        tools.MemorySaveArgs.model_validate({"content": ""})
+    with pytest.raises(ValidationError):
+        tools.MemorySaveArgs.model_validate({"content": "x", "importance": 0})
+
+
+def test_memory_recall_args_validation():
+    args = tools.MemoryRecallArgs.model_validate({"query": "sujet"})
+    assert args.limit == 5
+    with pytest.raises(ValidationError):
+        tools.MemoryRecallArgs.model_validate({"query": ""})
+
+
+@pytest.mark.db
+def test_memory_save_and_recall(api_engine, two_users):
+    alice = two_users[0]
+    r = tools.execute_tool(api_engine, alice, "memory.save",
+                           {"content": "L'utilisateur préfère Python 3.12", "kind": "preference", "importance": 4})
+    assert r.status == "succeeded" and r.result["saved"] is True
+
+    r2 = tools.execute_tool(api_engine, alice, "memory.recall", {"query": "Python"})
+    assert r2.status == "succeeded"
+    assert any("Python 3.12" in m["content"] for m in r2.result["memories"])
+
+
+@pytest.mark.db
+def test_memory_list_filters_by_kind(api_engine, two_users):
+    alice = two_users[0]
+    tools.execute_tool(api_engine, alice, "memory.save",
+                       {"content": "Fait un", "kind": "fact"})
+    tools.execute_tool(api_engine, alice, "memory.save",
+                       {"content": "Préférence une", "kind": "preference"})
+
+    r = tools.execute_tool(api_engine, alice, "memory.list", {"kind": "preference"})
+    assert r.status == "succeeded"
+    assert all(m["kind"] == "preference" for m in r.result["memories"])
+
+
+@pytest.mark.db
+def test_memory_rls_isolation(api_engine, two_users):
+    alice, bob = two_users
+    tools.execute_tool(api_engine, alice, "memory.save", {"content": "Secret d'Alice"})
+    r = tools.execute_tool(api_engine, bob, "memory.recall", {"query": "Alice"})
+    assert r.status == "succeeded"
+    assert all("Alice" not in m["content"] for m in r.result["memories"])
+
+
+def test_memory_save_invalid_kind():
+    args = tools.MemorySaveArgs.model_validate({"content": "test", "kind": "invalid_kind"})
+    assert args.kind == "invalid_kind"
+
+
+# ---------------------------------------------------------------------------
+# Exécution shell
+# ---------------------------------------------------------------------------
+def test_shell_execute_registered():
+    names = {s["name"] for s in tools.tool_specs()}
+    assert "shell.execute" in names
+
+
+def test_shell_execute_args_validation():
+    args = tools.ShellExecuteArgs.model_validate({"command": "ls"})
+    assert args.working_dir == "/opt/cyber-ai" and args.timeout == 30
+    with pytest.raises(ValidationError):
+        tools.ShellExecuteArgs.model_validate({"command": ""})
+    with pytest.raises(ValidationError):
+        tools.ShellExecuteArgs.model_validate({"command": "x", "timeout": 0})
+
+
+@pytest.mark.db
+def test_shell_execute_runs_command(api_engine, two_users):
+    alice = two_users[0]
+    r = tools.execute_tool(api_engine, alice, "shell.execute",
+                           {"command": "echo hello_world", "working_dir": "/tmp"})
+    assert r.status == "succeeded"
+    assert r.result["exit_code"] == 0
+    assert "hello_world" in r.result["stdout"]
+
+
+@pytest.mark.db
+def test_shell_execute_captures_stderr(api_engine, two_users):
+    r = tools.execute_tool(api_engine, two_users[0], "shell.execute",
+                           {"command": "echo erreur >&2 && exit 1", "working_dir": "/tmp"})
+    assert r.status == "succeeded"
+    assert r.result["exit_code"] == 1 and "erreur" in r.result["stderr"]
+
+
+@pytest.mark.db
+def test_shell_execute_timeout(api_engine, two_users):
+    r = tools.execute_tool(api_engine, two_users[0], "shell.execute",
+                           {"command": "sleep 10", "timeout": 1, "working_dir": "/tmp"})
+    assert r.status == "succeeded" and "interrompue" in r.result.get("error", "")
+
+
+@pytest.mark.db
+def test_shell_execute_logged(api_engine, two_users):
+    alice = two_users[0]
+    r = tools.execute_tool(api_engine, alice, "shell.execute",
+                           {"command": "echo logged", "working_dir": "/tmp"})
+    with user_session(alice, api_engine) as s:
+        row = s.execute(text("select tool_name, status from app.tool_calls where id = :i"),
+                        {"i": r.tool_call_id}).one()
+    assert tuple(row) == ("shell.execute", "succeeded")

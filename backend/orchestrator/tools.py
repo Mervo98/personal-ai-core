@@ -179,3 +179,159 @@ register(Tool(
     args_model=KnowledgeImportURLArgs,
     run=_knowledge_import_url,
 ))
+
+
+# ---------------------------------------------------------------------------
+# Mémoire
+# ---------------------------------------------------------------------------
+VALID_MEMORY_KINDS = ("fact", "preference", "instruction", "summary")
+
+
+class MemorySaveArgs(ToolArgs):
+    content: str = Field(min_length=1, max_length=10000, description="Contenu du souvenir à mémoriser")
+    kind: str = Field(default="fact", description="Type : fact, preference, instruction, summary")
+    importance: int = Field(default=3, ge=1, le=5, description="Importance de 1 (faible) à 5 (critique)")
+
+
+def _memory_save(session: Session, user_id: UUID, args: MemorySaveArgs) -> dict:
+    if args.kind not in VALID_MEMORY_KINDS:
+        return {"error": f"Type inconnu : {args.kind}. Valeurs : {', '.join(VALID_MEMORY_KINDS)}"}
+    mid = session.execute(
+        text(
+            "insert into app.memories (user_id, kind, content, importance) "
+            "values (:u, cast(:k as app.memory_kind), :c, :i) returning id"
+        ),
+        {"u": user_id, "k": args.kind, "c": args.content, "i": args.importance},
+    ).scalar_one()
+    return {"memory_id": str(mid), "saved": True}
+
+
+register(Tool(
+    name="memory.save",
+    description="Mémorise une information importante pour l'utilisateur (fait, préférence, instruction, résumé).",
+    args_model=MemorySaveArgs,
+    run=_memory_save,
+))
+
+
+class MemoryRecallArgs(ToolArgs):
+    query: str = Field(min_length=1, max_length=2000, description="Sujet ou mots-clés à rechercher dans les souvenirs")
+    limit: int = Field(default=5, ge=1, le=20, description="Nombre maximum de souvenirs")
+
+
+def _memory_recall(session: Session, user_id: UUID, args: MemoryRecallArgs) -> dict:
+    rows = session.execute(
+        text(
+            "select id, kind::text, content, importance, created_at "
+            "from app.memories "
+            "where to_tsvector('french', content) @@ plainto_tsquery('french', :q) "
+            "order by importance desc, updated_at desc limit :n"
+        ),
+        {"q": args.query, "n": args.limit},
+    ).all()
+    if not rows:
+        rows = session.execute(
+            text(
+                "select id, kind::text, content, importance, created_at "
+                "from app.memories "
+                "where content ilike '%' || :q || '%' "
+                "order by importance desc, updated_at desc limit :n"
+            ),
+            {"q": args.query, "n": args.limit},
+        ).all()
+    return {
+        "memories": [
+            {"id": str(r[0]), "kind": r[1], "content": r[2],
+             "importance": r[3], "created_at": str(r[4])}
+            for r in rows
+        ]
+    }
+
+
+register(Tool(
+    name="memory.recall",
+    description="Retrouve des souvenirs de l'utilisateur liés à un sujet (recherche plein texte).",
+    args_model=MemoryRecallArgs,
+    run=_memory_recall,
+))
+
+
+class MemoryListArgs(ToolArgs):
+    kind: str | None = Field(default=None, description="Filtrer par type : fact, preference, instruction, summary")
+    limit: int = Field(default=10, ge=1, le=50, description="Nombre maximum de souvenirs")
+
+
+def _memory_list(session: Session, user_id: UUID, args: MemoryListArgs) -> dict:
+    if args.kind and args.kind not in VALID_MEMORY_KINDS:
+        return {"error": f"Type inconnu : {args.kind}. Valeurs : {', '.join(VALID_MEMORY_KINDS)}"}
+    where = "where true"
+    params: dict = {"n": args.limit}
+    if args.kind:
+        where += " and kind = cast(:k as app.memory_kind)"
+        params["k"] = args.kind
+    rows = session.execute(
+        text(
+            f"select id, kind::text, content, importance, created_at "
+            f"from app.memories {where} "
+            f"order by updated_at desc limit :n"
+        ),
+        params,
+    ).all()
+    return {
+        "count": len(rows),
+        "memories": [
+            {"id": str(r[0]), "kind": r[1], "content": r[2],
+             "importance": r[3], "created_at": str(r[4])}
+            for r in rows
+        ],
+    }
+
+
+register(Tool(
+    name="memory.list",
+    description="Liste les souvenirs de l'utilisateur, éventuellement filtrés par type.",
+    args_model=MemoryListArgs,
+    run=_memory_list,
+))
+
+
+# ---------------------------------------------------------------------------
+# Exécution shell
+# ---------------------------------------------------------------------------
+
+
+class ShellExecuteArgs(ToolArgs):
+    command: str = Field(min_length=1, max_length=4000, description="Commande shell à exécuter")
+    working_dir: str = Field(default="/opt/cyber-ai", max_length=500, description="Répertoire de travail")
+    timeout: int = Field(default=30, ge=1, le=300, description="Timeout en secondes")
+
+
+def _shell_execute(session: Session, user_id: UUID, args: ShellExecuteArgs) -> dict:
+    import subprocess
+
+    try:
+        proc = subprocess.run(
+            args.command, shell=True, capture_output=True, text=True,
+            timeout=args.timeout, cwd=args.working_dir,
+        )
+        max_out = 10_000
+        stdout = proc.stdout[:max_out] if proc.stdout else ""
+        stderr = proc.stderr[:5000] if proc.stderr else ""
+        return {
+            "exit_code": proc.returncode,
+            "stdout": stdout,
+            "stderr": stderr,
+            "truncated": len(proc.stdout or "") > max_out or len(proc.stderr or "") > 5000,
+        }
+    except subprocess.TimeoutExpired:
+        return {"error": f"Commande interrompue après {args.timeout}s", "exit_code": -1}
+    except OSError as exc:
+        return {"error": str(exc), "exit_code": -1}
+
+
+register(Tool(
+    name="shell.execute",
+    description="Exécute une commande shell sur le serveur et renvoie stdout/stderr.",
+    args_model=ShellExecuteArgs,
+    run=_shell_execute,
+))
