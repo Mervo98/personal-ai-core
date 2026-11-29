@@ -297,6 +297,7 @@ def test_system_prompt_has_today_and_small_talk_rule():
     assert "ça va ?" in system and "{today}" not in system
     assert "cybersécurité" in system and "pentest" in system
     assert "knowledge.search" in system and "memory.save" in system
+    assert "Ne refuse JAMAIS" in system
 
 
 @pytest.mark.db
