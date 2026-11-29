@@ -32,6 +32,7 @@ class Tool:
     description: str
     args_model: type[ToolArgs]
     run: Callable[[Session, UUID, Any], dict]
+    needs_session: bool = True
 
 
 @dataclass(frozen=True)
@@ -101,16 +102,22 @@ def execute_tool(engine: Engine, user_id: UUID, name: str, raw_args: Any,
             cid = _record(s, user_id, _safe_name(name), logged_args, "rejected", None, error, conversation_id)
         return ToolResult(cid, "rejected", None, error)
 
+    dumped_args = args.model_dump(mode="json")
     try:
-        with user_session(user_id, engine) as s:
-            result = tool.run(s, user_id, args)
-            cid = _record(s, user_id, name, args.model_dump(mode="json"), "succeeded", result, None, conversation_id)
+        if tool.needs_session:
+            with user_session(user_id, engine) as s:
+                result = tool.run(s, user_id, args)
+                cid = _record(s, user_id, name, dumped_args, "succeeded", result, None, conversation_id)
+        else:
+            result = tool.run(None, user_id, args)
+            with user_session(user_id, engine) as s:
+                cid = _record(s, user_id, name, dumped_args, "succeeded", result, None, conversation_id)
         return ToolResult(cid, "succeeded", result, None)
     except Exception:
         logger.exception("outil %s en échec", name)
         error = "Échec de l'outil."
         with user_session(user_id, engine) as s:
-            cid = _record(s, user_id, name, args.model_dump(mode="json"), "failed", None, error, conversation_id)
+            cid = _record(s, user_id, name, dumped_args, "failed", None, error, conversation_id)
         return ToolResult(cid, "failed", None, error)
 
 
@@ -303,7 +310,7 @@ register(Tool(
 class ShellExecuteArgs(ToolArgs):
     command: str = Field(min_length=1, max_length=4000, description="Commande shell à exécuter")
     working_dir: str = Field(default="/opt/cyber-ai", max_length=500, description="Répertoire de travail")
-    timeout: int = Field(default=30, ge=1, le=300, description="Timeout en secondes")
+    timeout: int = Field(default=120, ge=1, le=300, description="Timeout en secondes")
 
 
 def _shell_execute(session: Session, user_id: UUID, args: ShellExecuteArgs) -> dict:
@@ -334,4 +341,5 @@ register(Tool(
     description="Exécute une commande shell sur le serveur et renvoie stdout/stderr.",
     args_model=ShellExecuteArgs,
     run=_shell_execute,
+    needs_session=False,
 ))

@@ -274,7 +274,7 @@ def test_shell_execute_registered():
 
 def test_shell_execute_args_validation():
     args = tools.ShellExecuteArgs.model_validate({"command": "ls"})
-    assert args.working_dir == "/opt/cyber-ai" and args.timeout == 30
+    assert args.working_dir == "/opt/cyber-ai" and args.timeout == 120
     with pytest.raises(ValidationError):
         tools.ShellExecuteArgs.model_validate({"command": ""})
     with pytest.raises(ValidationError):
