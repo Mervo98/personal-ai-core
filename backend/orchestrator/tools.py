@@ -313,13 +313,20 @@ class ShellExecuteArgs(ToolArgs):
     timeout: int = Field(default=120, ge=1, le=300, description="Timeout en secondes")
 
 
+_SHELL_ENV_EXTRA = {
+    "PATH": "/opt/cyber-ai/venv_sqlmap/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+}
+
+
 def _shell_execute(session: Session, user_id: UUID, args: ShellExecuteArgs) -> dict:
+    import os
     import subprocess
 
+    env = {**os.environ, **_SHELL_ENV_EXTRA}
     try:
         proc = subprocess.run(
             args.command, shell=True, capture_output=True, text=True,
-            timeout=args.timeout, cwd=args.working_dir,
+            timeout=args.timeout, cwd=args.working_dir, env=env,
         )
         max_out = 10_000
         stdout = proc.stdout[:max_out] if proc.stdout else ""
