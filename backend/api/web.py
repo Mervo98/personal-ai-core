@@ -161,6 +161,27 @@ async def get_messages(conversation_id: UUID, user: dict = Depends(_require_user
     return messages
 
 
+@router.delete("/api/conversations/{conversation_id}")
+async def delete_conversation(conversation_id: UUID, user: dict = Depends(_require_user)):
+    engine = get_engine()
+    with user_session(user["user_id"], engine) as s:
+        exists = s.execute(
+            text("select 1 from app.conversations where id = :c"),
+            {"c": conversation_id},
+        ).first()
+        if exists is None:
+            raise HTTPException(status_code=404, detail="Conversation introuvable.")
+        s.execute(
+            text("delete from app.messages where conversation_id = :c"),
+            {"c": conversation_id},
+        )
+        s.execute(
+            text("delete from app.conversations where id = :c"),
+            {"c": conversation_id},
+        )
+    return {"deleted": True}
+
+
 # ── REST : mémoires ──────────────────────────────────────────────
 
 @router.get("/api/memories")
