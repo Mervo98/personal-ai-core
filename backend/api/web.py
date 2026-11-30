@@ -4,12 +4,13 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import queue
 import time
 from pathlib import Path
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.requests import Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -19,6 +20,7 @@ from core.config import settings
 from database.session import get_engine, user_session
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 _STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 
@@ -179,6 +181,78 @@ async def delete_conversation(conversation_id: UUID, user: dict = Depends(_requi
             text("delete from app.conversations where id = :c"),
             {"c": conversation_id},
         )
+    return {"deleted": True}
+
+
+# ── REST : documents ─────────────────────────────────────────────
+
+@router.get("/api/documents")
+async def list_documents(user: dict = Depends(_require_user)):
+    engine = get_engine()
+    uid = user["user_id"]
+    with user_session(uid, engine) as s:
+        rows = s.execute(text(
+            "select d.id, d.title, d.source_uri, d.mime_type, d.size_bytes, d.domain::text, "
+            "d.created_at, count(c.id) as chunk_count "
+            "from app.documents d "
+            "left join app.document_chunks c on c.document_id = d.id "
+            "group by d.id order by d.created_at desc limit 200"
+        )).all()
+    return [
+        {
+            "id": str(r[0]), "title": r[1], "source_uri": r[2],
+            "mime_type": r[3], "size_bytes": r[4], "domain": r[5],
+            "created_at": r[6].isoformat(), "chunk_count": r[7],
+        }
+        for r in rows
+    ]
+
+
+@router.post("/api/documents/upload")
+async def upload_document(
+    file: UploadFile,
+    user: dict = Depends(_require_user),
+    title: str | None = None,
+    domain: str = "general",
+):
+    from cli.ingest import add_document, AdminError, ALLOWED, MAX_BYTES
+
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in ALLOWED:
+        raise HTTPException(status_code=400, detail=f"Type non pris en charge. Acceptes : {', '.join(ALLOWED)}")
+
+    raw = await file.read()
+    if len(raw) > MAX_BYTES:
+        raise HTTPException(status_code=400, detail="Fichier trop volumineux (10 Mo max).")
+
+    import tempfile
+    tmp = Path(tempfile.mktemp(suffix=suffix))
+    try:
+        tmp.write_bytes(raw)
+        from rag.embeddings import get_embedder
+        doc_id, n = add_document(
+            get_engine(), user["user_id"], tmp,
+            title or file.filename or "Sans titre",
+            get_embedder(), settings.storage_dir, domain,
+        )
+    except AdminError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        logger.exception("Erreur upload document")
+        raise HTTPException(status_code=500, detail="Erreur lors de l'ingestion.")
+    finally:
+        tmp.unlink(missing_ok=True)
+
+    return {"document_id": str(doc_id), "chunks": n}
+
+
+@router.delete("/api/documents/{document_id}")
+async def delete_document(document_id: UUID, user: dict = Depends(_require_user)):
+    from cli.ingest import remove_document, AdminError
+    try:
+        remove_document(get_engine(), user["user_id"], document_id, settings.storage_dir)
+    except AdminError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
     return {"deleted": True}
 
 

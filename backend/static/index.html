@@ -203,6 +203,24 @@ a{color:var(--accent);text-decoration:none}
   cursor:pointer;font-size:15px;color:var(--text2);transition:all .15s}
 .btn-mem:hover{background:var(--bg3);color:var(--accent);border-color:var(--border2)}
 
+/* ── Document items ────────────────────── */
+.doc-item{display:flex;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--border)}
+.doc-item:last-child{border-bottom:none}
+.doc-icon{width:36px;height:36px;border-radius:8px;display:flex;align-items:center;justify-content:center;
+  font-size:14px;font-weight:600;flex-shrink:0;text-transform:uppercase;letter-spacing:.5px}
+.doc-icon.pdf{background:rgba(248,113,113,.15);color:var(--danger)}
+.doc-icon.txt{background:rgba(74,222,128,.15);color:var(--success)}
+.doc-icon.md{background:var(--accent-dim);color:var(--accent)}
+.doc-icon.html{background:rgba(251,191,36,.15);color:var(--warn)}
+.doc-body{flex:1;min-width:0}
+.doc-title{font-size:14px;font-weight:500;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.doc-meta{display:flex;gap:10px;margin-top:3px;font-size:12px;color:var(--text3);flex-wrap:wrap}
+.doc-domain{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;
+  padding:2px 6px;border-radius:3px;background:var(--accent-dim);color:var(--accent)}
+.doc-del{background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;
+  padding:4px 6px;border-radius:4px;flex-shrink:0;transition:all .15s}
+.doc-del:hover{color:var(--danger);background:rgba(248,113,113,.1)}
+
 /* ── Animations ─────────────────────────── */
 .msg-row{animation:msg-in .3s ease}
 @keyframes msg-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
@@ -233,6 +251,7 @@ a{color:var(--accent);text-decoration:none}
   <aside id="sidebar" class="sidebar">
     <div class="sidebar-head">
       <div class="sidebar-brand"><div class="sidebar-logo">C</div><span>Cyber AI</span></div>
+      <button id="btn-docs" class="btn-mem" title="Documents">&#x1f4c4;</button>
       <button id="btn-mem" class="btn-mem" title="Mémoires">&#x1f9e0;</button>
       <button id="new-conv" class="btn-new" title="Nouvelle conversation">+</button>
     </div>
@@ -267,6 +286,35 @@ a{color:var(--accent);text-decoration:none}
       <div class="input-hint">Cyber AI peut faire des erreurs. Verifiez les informations importantes.</div>
     </div>
   </main>
+</div>
+
+<!-- Documents modal -->
+<div id="doc-modal" class="modal" style="display:none">
+  <div class="modal-backdrop" id="doc-backdrop"></div>
+  <div class="modal-card" style="width:600px">
+    <div class="modal-head">
+      <h3>&#x1f4c4; Documents</h3>
+      <button class="modal-close" id="doc-close">&times;</button>
+    </div>
+    <div class="modal-body">
+      <div id="doc-upload" style="padding:12px 0;border-bottom:1px solid var(--border);margin-bottom:12px">
+        <form id="upload-form" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <input type="file" id="doc-file" accept=".txt,.md,.pdf,.html,.htm" style="font-size:13px;flex:1;min-width:0;color:var(--text2)">
+          <select id="doc-domain" style="padding:6px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;font-size:13px;color:var(--text)">
+            <option value="general">General</option>
+            <option value="cybersecurity">Cybersecurite</option>
+            <option value="finance">Finance</option>
+            <option value="programming">Programmation</option>
+            <option value="entrepreneurship">Entrepreneuriat</option>
+          </select>
+          <button type="submit" class="btn-mem" style="width:auto;padding:6px 14px;font-size:13px;font-weight:600">Importer</button>
+        </form>
+        <div id="upload-status" style="font-size:12px;color:var(--text3);margin-top:6px;min-height:18px"></div>
+      </div>
+      <div id="doc-list"></div>
+    </div>
+    <div class="modal-foot">Formats acceptes : .txt, .md, .pdf, .html — 10 Mo max</div>
+  </div>
 </div>
 
 <!-- Memory modal -->
@@ -434,7 +482,7 @@ async function loadConversations(){
         if(!confirm("Supprimer cette conversation ?")) return;
         try {
           await api("/api/conversations/"+el.dataset.id, {method:"DELETE"});
-          if(S.convId === el.dataset.id){ S.convId = null; newChat(); }
+          if(S.convId === el.dataset.id){ newConvBtn.click(); }
           el.remove();
           if(!convList.querySelector(".conv-item")) convList.innerHTML = '<div class="conv-empty">Aucune conversation</div>';
         } catch(err){ alert("Erreur: "+err.message); }
@@ -646,6 +694,101 @@ async function loadMemories(){
     });
   } catch(e){ memList.innerHTML = '<div class="mem-empty">Erreur: '+esc(e.message)+'</div>'; }
 }
+
+// ── Documents modal ─────────────────────────────────────────
+const docModal = $("doc-modal"), docList = $("doc-list"),
+      uploadForm = $("upload-form"), docFile = $("doc-file"),
+      docDomain = $("doc-domain"), uploadStatus = $("upload-status");
+
+function openDocs(){
+  docModal.style.display = "";
+  loadDocuments();
+}
+function closeDocs(){ docModal.style.display = "none"; }
+
+$("btn-docs").addEventListener("click", openDocs);
+$("doc-close").addEventListener("click", closeDocs);
+$("doc-backdrop").addEventListener("click", closeDocs);
+
+function formatSize(b){
+  if(b < 1024) return b+" o";
+  if(b < 1048576) return (b/1024).toFixed(1)+" Ko";
+  return (b/1048576).toFixed(1)+" Mo";
+}
+
+function docIconClass(mime){
+  if(mime && mime.includes("pdf")) return "pdf";
+  if(mime && mime.includes("html")) return "html";
+  if(mime && mime.includes("markdown")) return "md";
+  return "txt";
+}
+
+function docIconLabel(mime){
+  if(mime && mime.includes("pdf")) return "PDF";
+  if(mime && mime.includes("html")) return "HTM";
+  if(mime && mime.includes("markdown")) return "MD";
+  return "TXT";
+}
+
+async function loadDocuments(){
+  docList.innerHTML = '<div class="mem-empty">Chargement...</div>';
+  try {
+    const docs = await api("/api/documents");
+    if(!docs.length){ docList.innerHTML = '<div class="mem-empty">Aucun document.<br>Importez un fichier ci-dessus.</div>'; return; }
+    docList.innerHTML = docs.map(d => {
+      const ic = docIconClass(d.mime_type);
+      return '<div class="doc-item" data-id="'+d.id+'">'
+        +'<div class="doc-icon '+ic+'">'+docIconLabel(d.mime_type)+'</div>'
+        +'<div class="doc-body">'
+        +'<div class="doc-title">'+esc(d.title)+'</div>'
+        +'<div class="doc-meta">'
+        +'<span class="doc-domain">'+esc(d.domain)+'</span>'
+        +'<span>'+d.chunk_count+' fragments</span>'
+        +'<span>'+formatSize(d.size_bytes)+'</span>'
+        +'<span>'+timeAgo(d.created_at)+'</span>'
+        +'</div></div>'
+        +'<button class="doc-del" title="Supprimer">&times;</button></div>';
+    }).join("");
+    docList.querySelectorAll(".doc-del").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const item = btn.closest(".doc-item");
+        if(!confirm("Supprimer ce document et ses fragments ?")) return;
+        try {
+          await api("/api/documents/"+item.dataset.id, {method:"DELETE"});
+          item.remove();
+          if(!docList.querySelector(".doc-item"))
+            docList.innerHTML = '<div class="mem-empty">Aucun document.</div>';
+        } catch(e){ alert("Erreur: "+e.message); }
+      });
+    });
+  } catch(e){ docList.innerHTML = '<div class="mem-empty">Erreur: '+esc(e.message)+'</div>'; }
+}
+
+uploadForm.addEventListener("submit", async e => {
+  e.preventDefault();
+  if(!docFile.files.length){ uploadStatus.textContent = "Selectionnez un fichier."; return; }
+  const file = docFile.files[0];
+  uploadStatus.textContent = "Import en cours...";
+  uploadForm.querySelector("button").disabled = true;
+  try {
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("domain", docDomain.value);
+    const r = await fetch("/api/documents/upload", {
+      method: "POST",
+      headers: {"Authorization": "Bearer "+S.token},
+      body: fd,
+    });
+    const d = await r.json();
+    if(!r.ok) throw new Error(d.detail || "Erreur");
+    uploadStatus.textContent = "Importe ! "+d.chunks+" fragments crees.";
+    docFile.value = "";
+    loadDocuments();
+  } catch(err){
+    uploadStatus.textContent = "Erreur: "+err.message;
+  }
+  uploadForm.querySelector("button").disabled = false;
+});
 
 // ── Boot ─────────────────────────────────────────────────────────
 if(S.token){
