@@ -12,7 +12,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.requests import Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -244,6 +244,30 @@ async def upload_document(
         tmp.unlink(missing_ok=True)
 
     return {"document_id": str(doc_id), "chunks": n}
+
+
+@router.get("/api/documents/{document_id}/download")
+async def download_document(document_id: UUID, request: Request, token: str = Query(None)):
+    auth = request.headers.get("authorization", "")
+    raw_token = auth[7:] if auth.startswith("Bearer ") else token
+    if not raw_token:
+        raise HTTPException(status_code=401, detail="Non authentifie.")
+    user = _verify_token(raw_token)
+    if user is None:
+        raise HTTPException(status_code=401, detail="Session expiree.")
+    engine = get_engine()
+    uid = user["user_id"]
+    with user_session(uid, engine) as s:
+        row = s.execute(text(
+            "select title, mime_type, storage_path from app.documents where id = :d"
+        ), {"d": document_id}).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="Document introuvable.")
+    fpath = Path(settings.storage_dir) / row[2]
+    if not fpath.is_file():
+        raise HTTPException(status_code=404, detail="Fichier absent du stockage.")
+    return FileResponse(fpath, media_type=row[1] or "application/octet-stream",
+                        filename=row[0] + Path(row[2]).suffix)
 
 
 @router.delete("/api/documents/{document_id}")

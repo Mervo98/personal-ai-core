@@ -217,8 +217,10 @@ a{color:var(--accent);text-decoration:none}
 .doc-meta{display:flex;gap:10px;margin-top:3px;font-size:12px;color:var(--text3);flex-wrap:wrap}
 .doc-domain{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;
   padding:2px 6px;border-radius:3px;background:var(--accent-dim);color:var(--accent)}
-.doc-del{background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;
+.doc-actions{display:flex;gap:4px;flex-shrink:0}
+.doc-dl,.doc-del{background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;
   padding:4px 6px;border-radius:4px;flex-shrink:0;transition:all .15s}
+.doc-dl:hover{color:var(--accent);background:var(--accent-dim)}
 .doc-del:hover{color:var(--danger);background:rgba(248,113,113,.1)}
 
 /* ── Animations ─────────────────────────── */
@@ -747,8 +749,19 @@ async function loadDocuments(){
         +'<span>'+formatSize(d.size_bytes)+'</span>'
         +'<span>'+timeAgo(d.created_at)+'</span>'
         +'</div></div>'
-        +'<button class="doc-del" title="Supprimer">&times;</button></div>';
+        +'<div class="doc-actions">'
+        +'<button class="doc-dl" title="Telecharger">&#x2B73;</button>'
+        +'<button class="doc-del" title="Supprimer">&times;</button></div></div>';
     }).join("");
+    docList.querySelectorAll(".doc-dl").forEach(btn => {
+      btn.addEventListener("click", () => {
+        const id = btn.closest(".doc-item").dataset.id;
+        const a = document.createElement("a");
+        a.href = "/api/documents/"+id+"/download?token="+encodeURIComponent(S.token);
+        a.target = "_blank";
+        a.click();
+      });
+    });
     docList.querySelectorAll(".doc-del").forEach(btn => {
       btn.addEventListener("click", async () => {
         const item = btn.closest(".doc-item");
