@@ -1,0 +1,245 @@
+"""Interface web : authentification, chat WebSocket, API REST conversations."""
+import asyncio
+import base64
+import hashlib
+import hmac
+import json
+import queue
+import time
+from pathlib import Path
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.requests import Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel
+from sqlalchemy import text
+
+from core.config import settings
+from database.session import get_engine, user_session
+
+router = APIRouter()
+
+_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
+
+# ── Authentification ──────────────────────────────────────────────
+
+_WEB_SECRET = hmac.new(
+    settings.app_secret_key.get_secret_value().encode(),
+    b"personal-ai-core/web/v1",
+    hashlib.sha256,
+).digest()
+
+_TOKEN_DURATION = 86400 * 7
+
+
+def web_password() -> str:
+    """Mot de passe d'acces a l'interface web, derive de APP_SECRET_KEY."""
+    return hmac.new(
+        settings.app_secret_key.get_secret_value().encode(),
+        b"personal-ai-core/web/v1",
+        hashlib.sha256,
+    ).hexdigest()[:32]
+
+
+def _sign(payload: bytes) -> str:
+    return hmac.new(_WEB_SECRET, payload, hashlib.sha256).hexdigest()
+
+
+def _create_token(user_id: UUID, email: str) -> str:
+    data = json.dumps({
+        "u": str(user_id), "e": email,
+        "exp": int(time.time()) + _TOKEN_DURATION,
+    }).encode()
+    return base64.urlsafe_b64encode(data).decode() + "." + _sign(data)
+
+
+def _verify_token(token: str) -> dict | None:
+    try:
+        b64, sig = token.rsplit(".", 1)
+        payload = base64.urlsafe_b64decode(b64)
+        if not hmac.compare_digest(sig, _sign(payload)):
+            return None
+        data = json.loads(payload)
+        if data["exp"] < time.time():
+            return None
+        return {"user_id": UUID(data["u"]), "email": data["e"]}
+    except Exception:
+        return None
+
+
+def _require_user(request: Request) -> dict:
+    auth = request.headers.get("authorization", "")
+    if not auth.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Non authentifie.")
+    user = _verify_token(auth[7:])
+    if user is None:
+        raise HTTPException(status_code=401, detail="Session expiree.")
+    return user
+
+
+# ── Page principale ───────────────────────────────────────────────
+
+@router.get("/chat")
+async def chat_page():
+    return FileResponse(_STATIC_DIR / "index.html", media_type="text/html")
+
+
+# ── Auth endpoint ─────────────────────────────────────────────────
+
+class _LoginBody(BaseModel):
+    email: str
+    password: str
+
+
+@router.post("/api/auth/login")
+async def login(body: _LoginBody):
+    if not hmac.compare_digest(body.password, web_password()):
+        raise HTTPException(status_code=401, detail="Mot de passe incorrect.")
+    from cli.admin import admin_engine
+    from cli.ingest import resolve_user
+    engine = admin_engine()
+    try:
+        user_id = resolve_user(engine, body.email)
+    except Exception:
+        raise HTTPException(status_code=401, detail="Utilisateur introuvable ou inactif.")
+    finally:
+        engine.dispose()
+    return {"token": _create_token(user_id, body.email)}
+
+
+# ── REST : conversations ──────────────────────────────────────────
+
+@router.get("/api/conversations")
+async def list_conversations(user: dict = Depends(_require_user)):
+    engine = get_engine()
+    with user_session(user["user_id"], engine) as s:
+        rows = s.execute(text(
+            "select c.id, c.title, c.updated_at, count(m.id) as msg_count "
+            "from app.conversations c "
+            "left join app.messages m on m.conversation_id = c.id "
+            "group by c.id order by c.updated_at desc limit 50"
+        )).all()
+    return [
+        {
+            "id": str(r.id), "title": r.title,
+            "updated_at": r.updated_at.isoformat(),
+            "message_count": r.msg_count,
+        }
+        for r in rows
+    ]
+
+
+@router.get("/api/conversations/{conversation_id}/messages")
+async def get_messages(conversation_id: UUID, user: dict = Depends(_require_user)):
+    from core.field_encryption import decrypt_field
+    engine = get_engine()
+    uid = user["user_id"]
+    with user_session(uid, engine) as s:
+        if s.execute(text(
+            "select 1 from app.conversations where id = :c"
+        ), {"c": conversation_id}).first() is None:
+            raise HTTPException(status_code=404, detail="Conversation introuvable.")
+        rows = s.execute(text(
+            "select id, role, content_ciphertext, content_nonce, content_key_version, "
+            "metadata, created_at from app.messages where conversation_id = :c "
+            "order by created_at"
+        ), {"c": conversation_id}).all()
+    messages = []
+    for r in rows:
+        content = decrypt_field(
+            r.content_ciphertext, r.content_nonce, r.content_key_version,
+            uid, "messages", "content",
+        )
+        meta = r.metadata or {}
+        messages.append({
+            "id": str(r.id), "role": r.role, "content": content,
+            "sources": meta.get("sources", []),
+            "tool_calls": meta.get("tool_calls", []),
+            "created_at": r.created_at.isoformat(),
+        })
+    return messages
+
+
+# ── WebSocket : chat streaming ────────────────────────────────────
+
+@router.websocket("/ws/chat")
+async def ws_chat(ws: WebSocket, token: str = Query(...)):
+    user = _verify_token(token)
+    if user is None:
+        await ws.close(code=4001, reason="Non authentifie.")
+        return
+    await ws.accept()
+    engine = get_engine()
+    uid = user["user_id"]
+
+    try:
+        while True:
+            raw = await ws.receive_json()
+            if raw.get("type") != "chat" or not raw.get("message", "").strip():
+                await ws.send_json({"type": "error", "message": "Message invalide."})
+                continue
+
+            question = raw["message"].strip()
+            conv_id = UUID(raw["conversation_id"]) if raw.get("conversation_id") else None
+            q: queue.Queue = queue.Queue()
+
+            def on_token(tok: str) -> None:
+                q.put(("token", tok))
+
+            def on_tool(name: str, args: dict) -> None:
+                q.put(("tool", name, args))
+
+            from orchestrator.chat import answer
+
+            loop = asyncio.get_running_loop()
+            future = loop.run_in_executor(
+                None,
+                lambda q=question, c=conv_id: answer(
+                    engine, uid, q, c, on_token=on_token, on_tool=on_tool,
+                ),
+            )
+
+            while not future.done():
+                try:
+                    item = q.get_nowait()
+                    if item[0] == "token":
+                        await ws.send_json({"type": "token", "text": item[1]})
+                    else:
+                        await ws.send_json({"type": "tool", "name": item[1],
+                                            "arguments": item[2]})
+                except queue.Empty:
+                    await asyncio.sleep(0.05)
+
+            while not q.empty():
+                item = q.get_nowait()
+                if item[0] == "token":
+                    await ws.send_json({"type": "token", "text": item[1]})
+                else:
+                    await ws.send_json({"type": "tool", "name": item[1],
+                                        "arguments": item[2]})
+
+            try:
+                result = future.result()
+                await ws.send_json({
+                    "type": "done",
+                    "conversation_id": str(result.conversation_id),
+                    "message_id": str(result.message_id),
+                    "sources": [
+                        {"number": s.number, "title": s.title,
+                         "score": round(s.score, 3)}
+                        for s in result.sources
+                    ],
+                    "timings": result.timings,
+                    "model": result.model,
+                })
+            except Exception as exc:
+                await ws.send_json({"type": "error", "message": str(exc)[:500]})
+
+    except WebSocketDisconnect:
+        pass
+    except Exception:
+        try:
+            await ws.close(code=1011)
+        except Exception:
+            pass

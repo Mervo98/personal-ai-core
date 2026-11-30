@@ -91,6 +91,7 @@ def main(argv: Sequence[str] | None = None, engine: Engine | None = None) -> int
     c.add_argument("--email", required=True)
     c.add_argument("--name", required=True)
     sub.add_parser("list-users")
+    sub.add_parser("web-token", help="Afficher le mot de passe de l'interface web")
     s = sub.add_parser("set-active")
     s.add_argument("--email", required=True)
     g = s.add_mutually_exclusive_group(required=True)
@@ -105,6 +106,10 @@ def main(argv: Sequence[str] | None = None, engine: Engine | None = None) -> int
         elif args.cmd == "list-users":
             for uid, email, name, active, created in list_users(engine):
                 print(f"{uid}  {'actif  ' if active else 'inactif'}  {email}  {name}  {created:%Y-%m-%d}")
+        elif args.cmd == "web-token":
+            from api.web import web_password
+            print(f"Mot de passe web : {web_password()}")
+            return 0
         elif args.cmd == "set-active":
             set_active(engine, args.email, args.active)
             print("Statut mis à jour.")

@@ -1,0 +1,516 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cyber AI</title>
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0b0d14;--bg2:#111827;--bg3:#1a1f2e;
+  --text:#e5e7eb;--text2:#9ca3af;--text3:#6b7280;
+  --accent:#3b82f6;--accent2:#2563eb;
+  --border:#1f2937;--border2:#374151;
+  --user-bg:#1e3a5f;--ai-bg:#1a1b2e;
+  --danger:#ef4444;--success:#22c55e;--warn:#f59e0b;
+  --radius:8px;--sidebar-w:300px;
+}
+html,body{height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;
+  background:var(--bg);color:var(--text);font-size:15px;line-height:1.5}
+input,textarea,button{font:inherit;color:inherit}
+a{color:var(--accent)}
+
+/* ── Login ───────────────────────────────── */
+.login-screen{display:flex;align-items:center;justify-content:center;
+  height:100%;background:radial-gradient(ellipse at 50% 30%,#111827 0%,#0b0d14 70%)}
+.login-card{background:var(--bg2);border:1px solid var(--border);border-radius:12px;
+  padding:40px;width:360px;max-width:90vw;text-align:center}
+.login-card h1{font-size:28px;font-weight:700;margin-bottom:4px;
+  background:linear-gradient(135deg,var(--accent),#8b5cf6);-webkit-background-clip:text;
+  -webkit-text-fill-color:transparent;background-clip:text}
+.login-card .sub{color:var(--text2);margin-bottom:28px;font-size:14px}
+.login-card input{display:block;width:100%;padding:10px 14px;margin-bottom:12px;
+  background:var(--bg);border:1px solid var(--border);border-radius:var(--radius);
+  outline:none;transition:border .2s}
+.login-card input:focus{border-color:var(--accent)}
+.login-card .btn{width:100%;padding:10px;background:var(--accent);border:none;
+  border-radius:var(--radius);cursor:pointer;font-weight:600;transition:background .2s}
+.login-card .btn:hover{background:var(--accent2)}
+.login-card .btn:disabled{opacity:.5;cursor:not-allowed}
+.error{color:var(--danger);font-size:13px;margin-top:10px;min-height:20px}
+
+/* ── App layout ──────────────────────────── */
+.app{display:flex;height:100%}
+.sidebar{width:var(--sidebar-w);background:var(--bg2);border-right:1px solid var(--border);
+  display:flex;flex-direction:column;flex-shrink:0;overflow:hidden}
+.sidebar-head{padding:16px;border-bottom:1px solid var(--border);display:flex;
+  align-items:center;justify-content:space-between}
+.sidebar-head h2{font-size:18px;font-weight:700;
+  background:linear-gradient(135deg,var(--accent),#8b5cf6);-webkit-background-clip:text;
+  -webkit-text-fill-color:transparent;background-clip:text}
+.btn-new{padding:6px 12px;background:var(--accent);border:none;border-radius:var(--radius);
+  cursor:pointer;font-size:13px;font-weight:600;white-space:nowrap;transition:background .2s}
+.btn-new:hover{background:var(--accent2)}
+.conv-list{flex:1;overflow-y:auto;padding:8px}
+.conv-item{padding:10px 12px;border-radius:var(--radius);cursor:pointer;
+  margin-bottom:2px;transition:background .15s}
+.conv-item:hover{background:var(--bg3)}
+.conv-item.active{background:var(--bg3);border-left:3px solid var(--accent)}
+.conv-item .title{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.conv-item .meta{font-size:12px;color:var(--text3);margin-top:2px}
+.conv-empty{padding:20px;text-align:center;color:var(--text3);font-size:13px}
+
+/* ── Main chat area ──────────────────────── */
+.main{flex:1;display:flex;flex-direction:column;min-width:0}
+.chat-head{padding:12px 16px;border-bottom:1px solid var(--border);display:flex;
+  align-items:center;gap:12px;background:var(--bg2);flex-shrink:0}
+.menu-btn{display:none;background:none;border:none;font-size:22px;cursor:pointer;
+  color:var(--text);padding:4px}
+.chat-head .title{font-size:16px;font-weight:600;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.chat-head .status{margin-left:auto;font-size:12px;display:flex;align-items:center;gap:6px}
+.status-dot{width:8px;height:8px;border-radius:50%;background:var(--success)}
+.status-dot.off{background:var(--danger)}
+
+.messages{flex:1;overflow-y:auto;padding:20px 16px;display:flex;flex-direction:column;gap:16px}
+.messages:empty::after{content:"Envoyer un message pour commencer.";
+  color:var(--text3);text-align:center;margin:auto;font-size:14px}
+
+/* ── Message bubbles ─────────────────────── */
+.msg{max-width:80%;padding:12px 16px;border-radius:12px;position:relative;
+  word-wrap:break-word;overflow-wrap:break-word}
+.msg.user{align-self:flex-end;background:var(--user-bg);border-bottom-right-radius:4px}
+.msg.assistant{align-self:flex-start;background:var(--ai-bg);border-bottom-left-radius:4px}
+.msg .content{font-size:15px;line-height:1.6}
+.msg .content h2,.msg .content h3,.msg .content h4{margin:12px 0 6px;font-weight:600}
+.msg .content h2{font-size:18px} .msg .content h3{font-size:16px} .msg .content h4{font-size:15px}
+.msg .content pre{background:var(--bg);padding:12px;border-radius:6px;overflow-x:auto;
+  margin:8px 0;font-size:13px;line-height:1.4}
+.msg .content code{font-family:"SF Mono",Monaco,Consolas,monospace;font-size:0.9em}
+.msg .content code.il{background:rgba(255,255,255,.08);padding:2px 5px;border-radius:3px}
+.msg .content strong{font-weight:600}
+.msg .content ul,.msg .content ol{padding-left:20px;margin:6px 0}
+.msg .content li{margin:2px 0}
+.msg .time{font-size:11px;color:var(--text3);margin-top:6px}
+.msg .tools{display:flex;flex-wrap:wrap;gap:4px;margin-bottom:8px}
+.tool-badge{font-size:11px;padding:2px 8px;border-radius:10px;
+  background:rgba(59,130,246,.15);color:var(--accent);border:1px solid rgba(59,130,246,.25)}
+.sources{margin-top:8px;padding-top:8px;border-top:1px solid var(--border);font-size:12px;color:var(--text2)}
+.sources summary{cursor:pointer;font-weight:500}
+.sources .src{margin:4px 0 4px 12px}
+
+/* ── Typing indicator ────────────────────── */
+.typing{display:flex;gap:4px;padding:4px 0}
+.typing span{width:6px;height:6px;border-radius:50%;background:var(--text3);
+  animation:pulse 1.4s infinite}
+.typing span:nth-child(2){animation-delay:.2s}
+.typing span:nth-child(3){animation-delay:.4s}
+@keyframes pulse{0%,80%,100%{opacity:.3;transform:scale(.8)}40%{opacity:1;transform:scale(1)}}
+
+/* ── Input area ──────────────────────────── */
+.input-area{padding:12px 16px;border-top:1px solid var(--border);background:var(--bg2);flex-shrink:0}
+.input-area form{display:flex;gap:8px;align-items:flex-end}
+.input-area textarea{flex:1;resize:none;padding:10px 14px;background:var(--bg);
+  border:1px solid var(--border);border-radius:var(--radius);outline:none;
+  max-height:150px;line-height:1.5;transition:border .2s}
+.input-area textarea:focus{border-color:var(--accent)}
+.input-area button{padding:10px 16px;background:var(--accent);border:none;
+  border-radius:var(--radius);cursor:pointer;font-size:16px;line-height:1;
+  transition:background .2s;flex-shrink:0}
+.input-area button:hover{background:var(--accent2)}
+.input-area button:disabled{opacity:.4;cursor:not-allowed}
+
+/* ── Responsive ──────────────────────────── */
+@media(max-width:768px){
+  .sidebar{position:fixed;left:0;top:0;bottom:0;z-index:100;
+    transform:translateX(-100%);transition:transform .25s}
+  .sidebar.open{transform:translateX(0)}
+  .sidebar-overlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:99}
+  .sidebar-overlay.open{display:block}
+  .menu-btn{display:block}
+  .msg{max-width:92%}
+}
+
+/* ── Scrollbar ───────────────────────────── */
+::-webkit-scrollbar{width:6px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
+::-webkit-scrollbar-thumb:hover{background:var(--text3)}
+</style>
+</head>
+<body>
+
+<!-- Login -->
+<div id="login" class="login-screen">
+  <div class="login-card">
+    <h1>Cyber AI</h1>
+    <p class="sub">Interface privee</p>
+    <form id="login-form">
+      <input type="email" id="login-email" placeholder="Email" required autocomplete="email">
+      <input type="password" id="login-password" placeholder="Mot de passe" required autocomplete="current-password">
+      <button type="submit" class="btn" id="login-btn">Connexion</button>
+      <p id="login-error" class="error"></p>
+    </form>
+  </div>
+</div>
+
+<!-- App -->
+<div id="app" class="app" style="display:none">
+  <div id="sidebar-overlay" class="sidebar-overlay"></div>
+  <aside id="sidebar" class="sidebar">
+    <div class="sidebar-head">
+      <h2>Cyber AI</h2>
+      <button id="new-conv" class="btn-new">+ Nouveau</button>
+    </div>
+    <div id="conv-list" class="conv-list"></div>
+  </aside>
+  <main class="main">
+    <header class="chat-head">
+      <button id="menu-btn" class="menu-btn">&#9776;</button>
+      <span id="conv-title" class="title">Nouvelle conversation</span>
+      <span class="status"><span id="status-dot" class="status-dot off"></span>
+        <span id="status-text">Deconnecte</span></span>
+    </header>
+    <div id="messages" class="messages"></div>
+    <div class="input-area">
+      <form id="chat-form">
+        <textarea id="chat-input" placeholder="Envoyer un message..." rows="1"></textarea>
+        <button type="submit" id="send-btn">&#10148;</button>
+      </form>
+    </div>
+  </main>
+</div>
+
+<script>
+(function(){
+"use strict";
+
+// ── State ────────────────────────────────────────────────────────
+const S = {
+  token: sessionStorage.getItem("token") || "",
+  convId: null,
+  ws: null,
+  connected: false,
+  busy: false,
+  streaming: "",
+  streamEl: null,
+};
+
+// ── DOM refs ─────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const loginScreen = $("login"), appScreen = $("app");
+const loginForm = $("login-form"), loginEmail = $("login-email"),
+      loginPass = $("login-password"), loginErr = $("login-error"),
+      loginBtn = $("login-btn");
+const sidebar = $("sidebar"), overlay = $("sidebar-overlay"),
+      convList = $("conv-list"), newConvBtn = $("new-conv"),
+      menuBtn = $("menu-btn");
+const convTitle = $("conv-title"), statusDot = $("status-dot"),
+      statusText = $("status-text");
+const msgArea = $("messages"), chatForm = $("chat-form"),
+      chatInput = $("chat-input"), sendBtn = $("send-btn");
+
+// ── Helpers ──────────────────────────────────────────────────────
+function api(path, opts){
+  return fetch(path, {
+    ...opts,
+    headers: {"Content-Type":"application/json","Authorization":"Bearer "+S.token, ...(opts||{}).headers},
+  }).then(r => {
+    if(r.status === 401){ logout(); throw new Error("Session expiree"); }
+    return r.json().then(d => { if(!r.ok) throw new Error(d.detail||"Erreur"); return d; });
+  });
+}
+
+function timeAgo(iso){
+  const s = (Date.now() - new Date(iso).getTime()) / 1000;
+  if(s < 60) return "maintenant";
+  if(s < 3600) return Math.floor(s/60)+" min";
+  if(s < 86400) return Math.floor(s/3600)+" h";
+  if(s < 604800) return Math.floor(s/86400)+" j";
+  return new Date(iso).toLocaleDateString("fr");
+}
+
+function esc(t){
+  return t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+}
+
+function md(raw){
+  const blocks = [];
+  let t = esc(raw);
+  t = t.replace(/```(\w*)\n([\s\S]*?)```/g, (_,lang,code) => {
+    blocks.push('<pre><code>'+code+'</code></pre>');
+    return '\x00B'+(blocks.length-1)+'\x00';
+  });
+  t = t.replace(/`([^`\n]+)`/g, '<code class="il">$1</code>');
+  t = t.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+  t = t.replace(/^### (.+)$/gm, '<h4>$1</h4>');
+  t = t.replace(/^## (.+)$/gm, '<h3>$1</h3>');
+  t = t.replace(/^# (.+)$/gm, '<h2>$1</h2>');
+  t = t.replace(/^[-*] (.+)$/gm, '<li>$1</li>');
+  t = t.replace(/((?:<li>.*<\/li>\n?)+)/g, '<ul>$1</ul>');
+  t = t.replace(/^\d+\. (.+)$/gm, '<li>$1</li>');
+  t = t.replace(/\n/g, '<br>');
+  t = t.replace(/\x00B(\d+)\x00/g, (_,i) => blocks[+i]);
+  return t;
+}
+
+const TOOL_LABELS = {
+  "knowledge.search":"recherche", "memory.save":"memoire",
+  "memory.recall":"rappel", "memory.list":"memoire",
+  "shell.execute":"shell", "knowledge.import_url":"import",
+};
+
+// ── Auth ─────────────────────────────────────────────────────────
+function logout(){
+  S.token = "";
+  sessionStorage.removeItem("token");
+  if(S.ws) S.ws.close();
+  loginScreen.style.display = "";
+  appScreen.style.display = "none";
+}
+
+loginForm.addEventListener("submit", async e => {
+  e.preventDefault();
+  loginErr.textContent = "";
+  loginBtn.disabled = true;
+  try {
+    const d = await fetch("/api/auth/login", {
+      method:"POST",
+      headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({email:loginEmail.value.trim(), password:loginPass.value}),
+    }).then(r => r.json().then(j => {if(!r.ok) throw new Error(j.detail); return j}));
+    S.token = d.token;
+    sessionStorage.setItem("token", d.token);
+    enterApp();
+  } catch(err) { loginErr.textContent = err.message; }
+  loginBtn.disabled = false;
+});
+
+// ── App init ─────────────────────────────────────────────────────
+function enterApp(){
+  loginScreen.style.display = "none";
+  appScreen.style.display = "flex";
+  loadConversations();
+  connectWs();
+}
+
+// ── Sidebar ──────────────────────────────────────────────────────
+function toggleSidebar(open){
+  sidebar.classList.toggle("open", open);
+  overlay.classList.toggle("open", open);
+}
+menuBtn.addEventListener("click", () => toggleSidebar(true));
+overlay.addEventListener("click", () => toggleSidebar(false));
+
+newConvBtn.addEventListener("click", () => {
+  S.convId = null;
+  convTitle.textContent = "Nouvelle conversation";
+  msgArea.innerHTML = "";
+  document.querySelectorAll(".conv-item.active").forEach(e => e.classList.remove("active"));
+  toggleSidebar(false);
+  chatInput.focus();
+});
+
+async function loadConversations(){
+  try {
+    const list = await api("/api/conversations");
+    if(!list.length){ convList.innerHTML = '<div class="conv-empty">Aucune conversation</div>'; return; }
+    convList.innerHTML = list.map(c =>
+      '<div class="conv-item'+(c.id===S.convId?' active':'')+'" data-id="'+c.id+'">'
+      +'<div class="title">'+esc(c.title||"Sans titre")+'</div>'
+      +'<div class="meta">'+c.message_count+' msg &middot; '+timeAgo(c.updated_at)+'</div>'
+      +'</div>'
+    ).join("");
+    convList.querySelectorAll(".conv-item").forEach(el => {
+      el.addEventListener("click", () => openConversation(el.dataset.id, el.querySelector(".title").textContent));
+    });
+  } catch(e) { convList.innerHTML = '<div class="conv-empty">Erreur de chargement</div>'; }
+}
+
+async function openConversation(id, title){
+  S.convId = id;
+  convTitle.textContent = title || "Conversation";
+  msgArea.innerHTML = "";
+  document.querySelectorAll(".conv-item").forEach(e => e.classList.toggle("active", e.dataset.id===id));
+  toggleSidebar(false);
+  try {
+    const msgs = await api("/api/conversations/"+id+"/messages");
+    msgs.forEach(m => appendMessage(m.role, m.content, m.tool_calls, m.sources, m.created_at));
+    scrollBottom();
+  } catch(e) { appendSystem("Erreur: "+e.message); }
+}
+
+// ── Messages ─────────────────────────────────────────────────────
+function appendMessage(role, content, tools, sources, time){
+  const div = document.createElement("div");
+  div.className = "msg "+role;
+  let html = "";
+  if(tools && tools.length){
+    html += '<div class="tools">' + tools.map(t =>
+      '<span class="tool-badge">'+(TOOL_LABELS[t.name]||t.name)+'</span>'
+    ).join("") + '</div>';
+  }
+  html += '<div class="content">'+md(content)+'</div>';
+  if(sources && sources.length){
+    html += '<details class="sources"><summary>Sources ('+sources.length+')</summary>'
+      + sources.map(s => '<div class="src">['+s.n+'] '+esc(s.title)+' ('+((s.score*100)|0)+'%)</div>').join("")
+      + '</details>';
+  }
+  if(time){
+    const d = new Date(time);
+    html += '<div class="time">'+d.toLocaleTimeString("fr",{hour:"2-digit",minute:"2-digit"})+'</div>';
+  }
+  div.innerHTML = html;
+  msgArea.appendChild(div);
+  return div;
+}
+
+function appendSystem(text){
+  const div = document.createElement("div");
+  div.className = "msg assistant";
+  div.innerHTML = '<div class="content" style="color:var(--warn)">'+esc(text)+'</div>';
+  msgArea.appendChild(div);
+}
+
+function scrollBottom(){
+  msgArea.scrollTop = msgArea.scrollHeight;
+}
+
+// ── WebSocket ────────────────────────────────────────────────────
+function connectWs(){
+  if(S.ws) try{ S.ws.close() }catch(e){}
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  S.ws = new WebSocket(proto+"//"+location.host+"/ws/chat?token="+encodeURIComponent(S.token));
+
+  S.ws.onopen = () => {
+    S.connected = true;
+    statusDot.className = "status-dot";
+    statusText.textContent = "Connecte";
+  };
+
+  S.ws.onclose = () => {
+    S.connected = false;
+    statusDot.className = "status-dot off";
+    statusText.textContent = "Deconnecte";
+    setTimeout(connectWs, 3000);
+  };
+
+  S.ws.onerror = () => {};
+
+  S.ws.onmessage = e => {
+    const d = JSON.parse(e.data);
+    switch(d.type){
+      case "token":
+        S.streaming += d.text;
+        if(S.streamEl){
+          const c = S.streamEl.querySelector(".content");
+          if(c) c.innerHTML = md(S.streaming);
+          scrollBottom();
+        }
+        break;
+      case "tool":
+        if(S.streamEl){
+          let tools = S.streamEl.querySelector(".tools");
+          if(!tools){
+            tools = document.createElement("div");
+            tools.className = "tools";
+            S.streamEl.prepend(tools);
+          }
+          tools.insertAdjacentHTML("beforeend",
+            '<span class="tool-badge">'+(TOOL_LABELS[d.name]||d.name)+'</span>');
+        }
+        break;
+      case "done":
+        if(!S.convId && d.conversation_id){
+          S.convId = d.conversation_id;
+          loadConversations();
+        }
+        if(d.sources && d.sources.length && S.streamEl){
+          const src = document.createElement("details");
+          src.className = "sources";
+          src.innerHTML = '<summary>Sources ('+d.sources.length+')</summary>'
+            + d.sources.map(s => '<div class="src">['+s.number+'] '+esc(s.title)+' ('+((s.score*100)|0)+'%)</div>').join("");
+          S.streamEl.appendChild(src);
+        }
+        if(S.streamEl){
+          const typing = S.streamEl.querySelector(".typing");
+          if(typing) typing.remove();
+        }
+        S.streamEl = null;
+        S.streaming = "";
+        S.busy = false;
+        sendBtn.disabled = false;
+        chatInput.disabled = false;
+        chatInput.focus();
+        break;
+      case "error":
+        if(S.streamEl){
+          const typing = S.streamEl.querySelector(".typing");
+          if(typing) typing.remove();
+          S.streamEl.insertAdjacentHTML("beforeend",
+            '<div class="content" style="color:var(--danger)">'+esc(d.message)+'</div>');
+        } else {
+          appendSystem(d.message);
+        }
+        S.streamEl = null;
+        S.streaming = "";
+        S.busy = false;
+        sendBtn.disabled = false;
+        chatInput.disabled = false;
+        break;
+    }
+  };
+}
+
+// ── Send message ─────────────────────────────────────────────────
+chatForm.addEventListener("submit", e => {
+  e.preventDefault();
+  const text = chatInput.value.trim();
+  if(!text || S.busy || !S.connected) return;
+
+  appendMessage("user", text, null, null, new Date().toISOString());
+  scrollBottom();
+
+  S.busy = true;
+  S.streaming = "";
+  sendBtn.disabled = true;
+  chatInput.disabled = true;
+  chatInput.value = "";
+  chatInput.style.height = "auto";
+
+  const aiDiv = document.createElement("div");
+  aiDiv.className = "msg assistant";
+  aiDiv.innerHTML = '<div class="content"><div class="typing"><span></span><span></span><span></span></div></div>';
+  msgArea.appendChild(aiDiv);
+  S.streamEl = aiDiv;
+  scrollBottom();
+
+  S.ws.send(JSON.stringify({
+    type: "chat",
+    message: text,
+    conversation_id: S.convId,
+  }));
+});
+
+// ── Textarea auto-resize + Enter to send ─────────────────────────
+chatInput.addEventListener("input", () => {
+  chatInput.style.height = "auto";
+  chatInput.style.height = Math.min(chatInput.scrollHeight, 150)+"px";
+});
+chatInput.addEventListener("keydown", e => {
+  if(e.key === "Enter" && !e.shiftKey){
+    e.preventDefault();
+    chatForm.dispatchEvent(new Event("submit"));
+  }
+});
+
+// ── Boot ─────────────────────────────────────────────────────────
+if(S.token){
+  api("/api/conversations").then(() => enterApp()).catch(() => logout());
+} else {
+  loginScreen.style.display = "";
+}
+})();
+</script>
+</body>
+</html>

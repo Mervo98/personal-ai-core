@@ -4,6 +4,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from api.web import router as web_router
 from database.session import get_engine
 
 logger = logging.getLogger("personal_ai_core")
@@ -69,3 +70,6 @@ def ready():
         logger.exception("readiness: base de données indisponible")
         return JSONResponse(status_code=503, content={"status": "unavailable", "database": "down"})
     return {"status": "ready", "database": "up", "embedder": _embedder_status(), "llm": _llm_status()}
+
+
+app.include_router(web_router)
