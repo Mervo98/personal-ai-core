@@ -547,15 +547,23 @@ function scrollBottom(){
 }
 
 function sendFeedback(messageId, rating, container){
+  container.querySelectorAll("button").forEach(b=>{
+    b.classList.remove("active-up","active-down");
+    if(parseInt(b.dataset.r)===rating) b.classList.add(rating===1?"active-up":"active-down");
+  });
   fetch("/api/messages/"+messageId+"/feedback",{
     method:"POST",headers:{"Authorization":"Bearer "+S.token,"Content-Type":"application/json"},
     body:JSON.stringify({rating})
-  }).then(r=>{if(!r.ok)throw r}).then(()=>{
-    container.querySelectorAll("button").forEach(b=>{
-      b.classList.remove("active-up","active-down");
-      if(parseInt(b.dataset.r)===rating) b.classList.add(rating===1?"active-up":"active-down");
-    });
-  }).catch(()=>{});
+  }).then(r=>{
+    if(!r.ok) return r.text().then(t=>{throw new Error(t)});
+  }).catch(err=>{
+    container.querySelectorAll("button").forEach(b=>b.classList.remove("active-up","active-down"));
+    console.error("Feedback error:",err);
+    const tip=container.querySelector(".fb-err");
+    if(tip){tip.textContent="Erreur";tip.style.display="";}
+    else{const sp=document.createElement("span");sp.className="fb-err";sp.style.cssText="color:var(--danger);font-size:12px;margin-left:6px";sp.textContent="Erreur";container.appendChild(sp);}
+    setTimeout(()=>{const e=container.querySelector(".fb-err");if(e)e.style.display="none";},3000);
+  });
 }
 
 // ── WebSocket ────────────────────────────────────────────────────
