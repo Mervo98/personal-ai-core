@@ -1,12 +1,4 @@
-"""Outils typés appelés par l'orchestrateur (règle : le modèle n'exécute jamais de SQL).
-
-Le modèle propose `{"tool": <nom>, "arguments": {...}}`. L'orchestrateur :
-1. vérifie que l'outil existe dans le registre (liste blanche) ;
-2. valide les arguments avec le modèle pydantic de l'outil (champs inconnus refusés) ;
-3. exécute l'outil dans `user_session(user_id)` (rôle API, RLS) ;
-4. journalise l'appel dans app.tool_calls (rejected / succeeded / failed).
-Les erreurs internes ne sont jamais renvoyées telles quelles au modèle.
-"""
+"""Outils types appeles par l'orchestrateur."""
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -54,7 +46,6 @@ def register(tool: Tool) -> Tool:
 
 
 def tool_specs() -> list[dict]:
-    """Description des outils transmise au modèle (JSON Schema des arguments)."""
     return [
         {"name": t.name, "description": t.description, "parameters": t.args_model.model_json_schema()}
         for t in REGISTRY.values()
@@ -205,13 +196,13 @@ register(Tool(
 
 
 # ---------------------------------------------------------------------------
-# Mémoire
+# Memoire
 # ---------------------------------------------------------------------------
 VALID_MEMORY_KINDS = ("fact", "preference", "instruction", "summary")
 
 
 class MemorySaveArgs(ToolArgs):
-    content: str = Field(min_length=1, max_length=10000, description="Contenu du souvenir à mémoriser")
+    content: str = Field(min_length=1, max_length=10000, description="Contenu du souvenir")
     kind: str = Field(default="fact", description="Type : fact, preference, instruction, summary")
     importance: int = Field(default=3, ge=1, le=5, description="Importance de 1 (faible) à 5 (critique)")
 
@@ -235,14 +226,14 @@ def _memory_save(session: Session, user_id: UUID, args: MemorySaveArgs) -> dict:
 
 register(Tool(
     name="memory.save",
-    description="Mémorise une information importante pour l'utilisateur (fait, préférence, instruction, résumé).",
+    description="Mémorise une information importante pour l'utilisateur.",
     args_model=MemorySaveArgs,
     run=_memory_save,
 ))
 
 
 class MemoryRecallArgs(ToolArgs):
-    query: str = Field(min_length=1, max_length=2000, description="Sujet ou mots-clés à rechercher dans les souvenirs")
+    query: str = Field(min_length=1, max_length=2000, description="Sujet ou mots-clés")
     limit: int = Field(default=5, ge=1, le=20, description="Nombre maximum de souvenirs")
 
 
@@ -273,14 +264,14 @@ def _memory_recall(session: Session, user_id: UUID, args: MemoryRecallArgs) -> d
 
 register(Tool(
     name="memory.recall",
-    description="Retrouve des souvenirs de l'utilisateur liés à un sujet (recherche plein texte).",
+    description="Retrouve des souvenirs liés à un sujet (recherche plein texte).",
     args_model=MemoryRecallArgs,
     run=_memory_recall,
 ))
 
 
 class MemoryListArgs(ToolArgs):
-    kind: str | None = Field(default=None, description="Filtrer par type : fact, preference, instruction, summary")
+    kind: str | None = Field(default=None, description="Filtrer par type")
     limit: int = Field(default=10, ge=1, le=50, description="Nombre maximum de souvenirs")
 
 
@@ -316,19 +307,19 @@ def _memory_list(session: Session, user_id: UUID, args: MemoryListArgs) -> dict:
 
 register(Tool(
     name="memory.list",
-    description="Liste les souvenirs de l'utilisateur, éventuellement filtrés par type.",
+    description="Liste les souvenirs de l'utilisateur.",
     args_model=MemoryListArgs,
     run=_memory_list,
 ))
 
 
 # ---------------------------------------------------------------------------
-# Exécution shell
+# Execution shell
 # ---------------------------------------------------------------------------
 
 
 class ShellExecuteArgs(ToolArgs):
-    command: str = Field(min_length=1, max_length=4000, description="Commande shell à exécuter")
+    command: str = Field(min_length=1, max_length=4000, description="Commande shell")
     working_dir: str = Field(default="/opt/cyber-ai", max_length=500, description="Répertoire de travail")
     timeout: int = Field(default=120, ge=1, le=300, description="Timeout en secondes")
 

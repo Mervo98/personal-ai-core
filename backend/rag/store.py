@@ -1,7 +1,7 @@
 """Indexation et recherche dans app.document_chunks.
 
-Toutes les fonctions reçoivent une Session ouverte par `user_session(user_id)` :
-la RLS garantit qu'on n'indexe et ne retrouve que les données de cet utilisateur.
+Toutes les fonctions recoivent une Session ouverte par user_session(user_id) :
+la RLS garantit qu'on n'indexe et ne retrouve que les donnees de cet utilisateur.
 """
 from dataclasses import dataclass
 from uuid import UUID
@@ -20,7 +20,7 @@ class SearchHit:
     document_title: str
     chunk_index: int
     content: str
-    score: float  # similarité cosinus, 1 = identique
+    score: float  # similarite cosinus, 1 = identique
 
 
 def _check_dim(embedder: Embedder, vectors: list[list[float]]) -> None:
@@ -29,7 +29,7 @@ def _check_dim(embedder: Embedder, vectors: list[list[float]]) -> None:
 
 
 def index_document(session: Session, user_id: UUID, document_id: UUID, content: str, embedder: Embedder) -> int:
-    """(Ré)indexe un document : remplace ses fragments, passe le statut à `ingested`."""
+    """(Re)indexe un document : remplace ses fragments, passe le statut a ingested."""
     from core.field_encryption import encrypt_field
 
     title = session.execute(text("select title from app.documents where id = :d"), {"d": document_id}).scalar_one_or_none()

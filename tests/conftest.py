@@ -15,6 +15,7 @@ import pytest
 
 os.environ.setdefault("APP_SECRET_KEY", "test-only-not-a-real-secret")
 os.environ.setdefault("DATA_ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
+os.environ.setdefault("DATA_ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 
 from alembic import command  # noqa: E402
 from alembic.config import Config  # noqa: E402
