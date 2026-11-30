@@ -47,3 +47,8 @@ training/adapters/*
 
 # Binaires tiers (llama.cpp), installés hors git
 runtime/
+
+# Fichiers locaux VPS
+nohup.out
+venv_sqlmap/
+personal-ai-core/
