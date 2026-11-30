@@ -36,7 +36,7 @@ alter table app.feedback enable row level security;
 alter table app.feedback force row level security;
 
 create policy feedback_own on app.feedback
-    using (user_id = current_setting('app.current_user_id')::uuid);
+    using (user_id = current_setting('app.user_id')::uuid);
 
 -- Droits
 grant select, insert, update, delete on app.feedback to personal_ai_user;
