@@ -161,6 +161,44 @@ async def get_messages(conversation_id: UUID, user: dict = Depends(_require_user
     return messages
 
 
+# ── REST : mémoires ──────────────────────────────────────────────
+
+@router.get("/api/memories")
+async def list_memories(user: dict = Depends(_require_user)):
+    from core.field_encryption import decrypt_field
+    engine = get_engine()
+    uid = user["user_id"]
+    with user_session(uid, engine) as s:
+        rows = s.execute(text(
+            "select id, kind::text, content_ciphertext, content_nonce, content_key_version, "
+            "importance, created_at "
+            "from app.memories "
+            "where (expires_at is null or expires_at > now()) "
+            "order by importance desc, updated_at desc limit 100"
+        )).all()
+    return [
+        {
+            "id": str(r[0]), "kind": r[1],
+            "content": decrypt_field(r[2], r[3], r[4], uid, "memories", "content"),
+            "importance": r[5], "created_at": r[6].isoformat(),
+        }
+        for r in rows
+    ]
+
+
+@router.delete("/api/memories/{memory_id}")
+async def delete_memory(memory_id: UUID, user: dict = Depends(_require_user)):
+    engine = get_engine()
+    with user_session(user["user_id"], engine) as s:
+        deleted = s.execute(
+            text("delete from app.memories where id = :mid returning id"),
+            {"mid": memory_id},
+        ).first()
+    if deleted is None:
+        raise HTTPException(status_code=404, detail="Souvenir introuvable.")
+    return {"deleted": True}
+
+
 # ── WebSocket : chat streaming ────────────────────────────────────
 
 @router.websocket("/ws/chat")

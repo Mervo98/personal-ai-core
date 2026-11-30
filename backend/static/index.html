@@ -167,6 +167,37 @@ a{color:var(--accent);text-decoration:none}
 ::-webkit-scrollbar-thumb{background:var(--border2);border-radius:3px}
 ::-webkit-scrollbar-thumb:hover{background:var(--text3)}
 
+/* ── Modal ──────────────────────────────── */
+.modal{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center}
+.modal-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.7)}
+.modal-card{position:relative;background:var(--surface);border:1px solid var(--border);
+  border-radius:16px;width:520px;max-width:92vw;max-height:80vh;display:flex;flex-direction:column}
+.modal-head{display:flex;align-items:center;justify-content:space-between;padding:20px 24px 16px;
+  border-bottom:1px solid var(--border)}
+.modal-head h3{font-size:16px;font-weight:600}
+.modal-close{background:none;border:none;font-size:22px;color:var(--text3);cursor:pointer;
+  padding:4px 8px;border-radius:6px;transition:all .15s}
+.modal-close:hover{color:var(--text);background:var(--bg3)}
+.modal-body{flex:1;overflow-y:auto;padding:16px 24px}
+.modal-foot{padding:12px 24px;border-top:1px solid var(--border);font-size:12px;color:var(--text3)}
+.mem-empty{text-align:center;color:var(--text3);padding:32px 0;font-size:14px}
+.mem-item{display:flex;align-items:flex-start;gap:10px;padding:12px 0;border-bottom:1px solid var(--border)}
+.mem-item:last-child{border-bottom:none}
+.mem-badge{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.5px;
+  padding:3px 8px;border-radius:4px;background:var(--accent-dim);color:var(--accent);
+  flex-shrink:0;margin-top:2px}
+.mem-body{flex:1;min-width:0}
+.mem-text{font-size:14px;line-height:1.5;color:var(--text);word-break:break-word}
+.mem-meta{display:flex;gap:12px;margin-top:4px;font-size:12px;color:var(--text3)}
+.mem-stars{color:var(--warn)}
+.mem-del{background:none;border:none;color:var(--text3);cursor:pointer;font-size:16px;
+  padding:4px 6px;border-radius:4px;flex-shrink:0;transition:all .15s}
+.mem-del:hover{color:var(--danger);background:rgba(248,113,113,.1)}
+.btn-mem{width:36px;height:36px;display:flex;align-items:center;justify-content:center;
+  background:var(--bg);border:1px solid var(--border);border-radius:var(--radius-sm);
+  cursor:pointer;font-size:15px;color:var(--text2);transition:all .15s}
+.btn-mem:hover{background:var(--bg3);color:var(--accent);border-color:var(--border2)}
+
 /* ── Animations ─────────────────────────── */
 .msg-row{animation:msg-in .3s ease}
 @keyframes msg-in{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
@@ -197,6 +228,7 @@ a{color:var(--accent);text-decoration:none}
   <aside id="sidebar" class="sidebar">
     <div class="sidebar-head">
       <div class="sidebar-brand"><div class="sidebar-logo">C</div><span>Cyber AI</span></div>
+      <button id="btn-mem" class="btn-mem" title="Mémoires">&#x1f9e0;</button>
       <button id="new-conv" class="btn-new" title="Nouvelle conversation">+</button>
     </div>
     <div id="conv-list" class="conv-list"></div>
@@ -230,6 +262,19 @@ a{color:var(--accent);text-decoration:none}
       <div class="input-hint">Cyber AI peut faire des erreurs. Verifiez les informations importantes.</div>
     </div>
   </main>
+</div>
+
+<!-- Memory modal -->
+<div id="mem-modal" class="modal" style="display:none">
+  <div class="modal-backdrop" id="mem-backdrop"></div>
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>&#x1f9e0; Memoires</h3>
+      <button class="modal-close" id="mem-close">&times;</button>
+    </div>
+    <div class="modal-body" id="mem-list"></div>
+    <div class="modal-foot">Les memoires sont injectees automatiquement dans chaque conversation.</div>
+  </div>
 </div>
 
 <script>
@@ -539,6 +584,50 @@ chatInput.addEventListener("keydown", e => {
     chatForm.dispatchEvent(new Event("submit"));
   }
 });
+
+// ── Memories modal ──────────────────────────────────────────────
+const memModal = $("mem-modal"), memList = $("mem-list");
+
+function openMemories(){
+  memModal.style.display = "";
+  loadMemories();
+}
+function closeMemories(){ memModal.style.display = "none"; }
+
+$("btn-mem").addEventListener("click", openMemories);
+$("mem-close").addEventListener("click", closeMemories);
+$("mem-backdrop").addEventListener("click", closeMemories);
+
+async function loadMemories(){
+  memList.innerHTML = '<div class="mem-empty">Chargement...</div>';
+  try {
+    const mems = await api("/api/memories");
+    if(!mems.length){ memList.innerHTML = '<div class="mem-empty">Aucune memoire enregistree.<br>L\'IA sauvegardera automatiquement les informations importantes.</div>'; return; }
+    memList.innerHTML = mems.map(m => {
+      const stars = "★".repeat(m.importance) + "☆".repeat(5 - m.importance);
+      return '<div class="mem-item" data-id="'+m.id+'">'
+        +'<div class="mem-badge">'+esc(m.kind)+'</div>'
+        +'<div class="mem-body">'
+        +'<div class="mem-text">'+esc(m.content)+'</div>'
+        +'<div class="mem-meta"><span class="mem-stars">'+stars+'</span>'
+        +'<span>'+timeAgo(m.created_at)+'</span></div></div>'
+        +'<button class="mem-del" title="Supprimer">&times;</button></div>';
+    }).join("");
+    memList.querySelectorAll(".mem-del").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const item = btn.closest(".mem-item");
+        const id = item.dataset.id;
+        if(!confirm("Supprimer cette memoire ?")) return;
+        try {
+          await api("/api/memories/"+id, {method:"DELETE"});
+          item.remove();
+          if(!memList.querySelector(".mem-item"))
+            memList.innerHTML = '<div class="mem-empty">Aucune memoire enregistree.</div>';
+        } catch(e){ alert("Erreur: "+e.message); }
+      });
+    });
+  } catch(e){ memList.innerHTML = '<div class="mem-empty">Erreur: '+esc(e.message)+'</div>'; }
+}
 
 // ── Boot ─────────────────────────────────────────────────────────
 if(S.token){
