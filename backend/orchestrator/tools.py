@@ -65,14 +65,30 @@ def _record(session: Session, user_id: UUID, name: str, args: dict, status: str,
             result: dict | None, error: str | None, conversation_id: UUID | None) -> UUID:
     import json
 
+    from core.field_encryption import encrypt_field
+
+    args_json = json.dumps(args, default=str)
+    a_ct, a_nonce, a_kv = encrypt_field(args_json, user_id, "tool_calls", "arguments")
+
+    if result is not None:
+        result_json = json.dumps(result, default=str)
+        r_ct, r_nonce, r_kv = encrypt_field(result_json, user_id, "tool_calls", "result")
+    else:
+        r_ct = r_nonce = r_kv = None
+
     return session.execute(
         text(
-            "insert into app.tool_calls (user_id, conversation_id, tool_name, arguments, result, status, error, finished_at) "
-            "values (:u, :c, :n, cast(:a as jsonb), cast(:r as jsonb), cast(:s as app.tool_call_status), :e, now()) "
-            "returning id"
+            "insert into app.tool_calls (user_id, conversation_id, tool_name, "
+            "arguments_ciphertext, arguments_nonce, arguments_key_version, "
+            "result_ciphertext, result_nonce, result_key_version, "
+            "status, error, finished_at) "
+            "values (:u, :c, :n, :a_ct, :a_nonce, :a_kv, :r_ct, :r_nonce, :r_kv, "
+            "cast(:s as app.tool_call_status), :e, now()) returning id"
         ),
-        {"u": user_id, "c": conversation_id, "n": name, "a": json.dumps(args, default=str),
-         "r": None if result is None else json.dumps(result, default=str), "s": status, "e": error},
+        {"u": user_id, "c": conversation_id, "n": name,
+         "a_ct": a_ct, "a_nonce": a_nonce, "a_kv": a_kv,
+         "r_ct": r_ct, "r_nonce": r_nonce, "r_kv": r_kv,
+         "s": status, "e": error},
     ).scalar_one()
 
 
@@ -140,7 +156,7 @@ def _knowledge_search(session: Session, user_id: UUID, args: KnowledgeSearchArgs
     domain = args.domain
     if domain and domain not in VALID_DOMAINS:
         return {"error": f"Domaine inconnu : {domain}. Valeurs possibles : {', '.join(VALID_DOMAINS)}"}
-    hits = search(session, args.query, get_embedder(), args.k, domain=domain)
+    hits = search(session, args.query, get_embedder(), args.k, domain=domain, user_id=user_id)
     return {
         "hits": [
             {"document_id": str(h.document_id), "title": h.document_title,
@@ -201,14 +217,18 @@ class MemorySaveArgs(ToolArgs):
 
 
 def _memory_save(session: Session, user_id: UUID, args: MemorySaveArgs) -> dict:
+    from core.field_encryption import encrypt_field
+
     if args.kind not in VALID_MEMORY_KINDS:
         return {"error": f"Type inconnu : {args.kind}. Valeurs : {', '.join(VALID_MEMORY_KINDS)}"}
+    ct, nonce, kv = encrypt_field(args.content, user_id, "memories", "content")
     mid = session.execute(
         text(
-            "insert into app.memories (user_id, kind, content, importance) "
-            "values (:u, cast(:k as app.memory_kind), :c, :i) returning id"
+            "insert into app.memories (user_id, kind, "
+            "content_ciphertext, content_nonce, content_key_version, importance) "
+            "values (:u, cast(:k as app.memory_kind), :ct, :nonce, :kv, :i) returning id"
         ),
-        {"u": user_id, "k": args.kind, "c": args.content, "i": args.importance},
+        {"u": user_id, "k": args.kind, "ct": ct, "nonce": nonce, "kv": kv, "i": args.importance},
     ).scalar_one()
     return {"memory_id": str(mid), "saved": True}
 
@@ -227,32 +247,28 @@ class MemoryRecallArgs(ToolArgs):
 
 
 def _memory_recall(session: Session, user_id: UUID, args: MemoryRecallArgs) -> dict:
+    from core.field_encryption import decrypt_field
+
     rows = session.execute(
         text(
-            "select id, kind::text, content, importance, created_at "
+            "select id, kind::text, content_ciphertext, content_nonce, content_key_version, "
+            "importance, created_at "
             "from app.memories "
-            "where to_tsvector('french', content) @@ plainto_tsquery('french', :q) "
-            "order by importance desc, updated_at desc limit :n"
+            "order by importance desc, updated_at desc limit 100"
         ),
-        {"q": args.query, "n": args.limit},
     ).all()
-    if not rows:
-        rows = session.execute(
-            text(
-                "select id, kind::text, content, importance, created_at "
-                "from app.memories "
-                "where content ilike '%' || :q || '%' "
-                "order by importance desc, updated_at desc limit :n"
-            ),
-            {"q": args.query, "n": args.limit},
-        ).all()
-    return {
-        "memories": [
-            {"id": str(r[0]), "kind": r[1], "content": r[2],
-             "importance": r[3], "created_at": str(r[4])}
-            for r in rows
-        ]
-    }
+    query_lower = args.query.lower()
+    matches = []
+    for r in rows:
+        content = decrypt_field(r[2], r[3], r[4], user_id, "memories", "content")
+        if query_lower in content.lower():
+            matches.append({
+                "id": str(r[0]), "kind": r[1], "content": content,
+                "importance": r[5], "created_at": str(r[6]),
+            })
+            if len(matches) >= args.limit:
+                break
+    return {"memories": matches}
 
 
 register(Tool(
@@ -269,6 +285,8 @@ class MemoryListArgs(ToolArgs):
 
 
 def _memory_list(session: Session, user_id: UUID, args: MemoryListArgs) -> dict:
+    from core.field_encryption import decrypt_field
+
     if args.kind and args.kind not in VALID_MEMORY_KINDS:
         return {"error": f"Type inconnu : {args.kind}. Valeurs : {', '.join(VALID_MEMORY_KINDS)}"}
     where = "where true"
@@ -278,7 +296,8 @@ def _memory_list(session: Session, user_id: UUID, args: MemoryListArgs) -> dict:
         params["k"] = args.kind
     rows = session.execute(
         text(
-            f"select id, kind::text, content, importance, created_at "
+            f"select id, kind::text, content_ciphertext, content_nonce, content_key_version, "
+            f"importance, created_at "
             f"from app.memories {where} "
             f"order by updated_at desc limit :n"
         ),
@@ -287,8 +306,9 @@ def _memory_list(session: Session, user_id: UUID, args: MemoryListArgs) -> dict:
     return {
         "count": len(rows),
         "memories": [
-            {"id": str(r[0]), "kind": r[1], "content": r[2],
-             "importance": r[3], "created_at": str(r[4])}
+            {"id": str(r[0]), "kind": r[1],
+             "content": decrypt_field(r[2], r[3], r[4], user_id, "memories", "content"),
+             "importance": r[5], "created_at": str(r[6])}
             for r in rows
         ],
     }

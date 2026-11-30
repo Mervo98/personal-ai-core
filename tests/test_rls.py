@@ -62,11 +62,15 @@ def test_cannot_reassign_row_to_another_user(api_engine, two_users):
 def test_message_cannot_point_to_others_conversation(api_engine, two_users):
     alice, bob = two_users
     bob_conv = new_conversation(api_engine, bob)
+    from core.field_encryption import encrypt_field
+    ct, nonce, kv = encrypt_field("hi", alice, "messages", "content")
     with pytest.raises(DBAPIError):
         with user_session(alice, api_engine) as s:
             s.execute(
-                text("insert into app.messages (conversation_id, user_id, role, content) values (:c, :u, 'user', 'hi')"),
-                {"c": bob_conv, "u": alice},
+                text("insert into app.messages (conversation_id, user_id, role, "
+                     "content_ciphertext, content_nonce, content_key_version) "
+                     "values (:c, :u, 'user', :ct, :nonce, :kv)"),
+                {"c": bob_conv, "u": alice, "ct": ct, "nonce": nonce, "kv": kv},
             )
 
 
@@ -82,17 +86,30 @@ def test_audit_log_is_append_only(api_engine, two_users):
 
 def test_tool_calls_cannot_be_deleted(api_engine, two_users):
     alice = two_users[0]
+    from core.field_encryption import encrypt_field
+    a_ct, a_nonce, a_kv = encrypt_field("{}", alice, "tool_calls", "arguments")
     with user_session(alice, api_engine) as s:
-        s.execute(text("insert into app.tool_calls (user_id, tool_name) values (:u, 'web.search')"), {"u": alice})
+        s.execute(text(
+            "insert into app.tool_calls (user_id, tool_name, "
+            "arguments_ciphertext, arguments_nonce, arguments_key_version) "
+            "values (:u, 'web.search', :ct, :nonce, :kv)"
+        ), {"u": alice, "ct": a_ct, "nonce": a_nonce, "kv": a_kv})
     with pytest.raises(DBAPIError, match="permission denied"):
         with user_session(alice, api_engine) as s:
             s.execute(text("delete from app.tool_calls"))
 
 
 def test_tool_name_must_be_identifier(api_engine, two_users):
+    from core.field_encryption import encrypt_field
+    alice = two_users[0]
+    a_ct, a_nonce, a_kv = encrypt_field("{}", alice, "tool_calls", "arguments")
     with pytest.raises(DBAPIError, match="check constraint"):
-        with user_session(two_users[0], api_engine) as s:
-            s.execute(text("insert into app.tool_calls (user_id, tool_name) values (:u, 'DROP TABLE;')"), {"u": two_users[0]})
+        with user_session(alice, api_engine) as s:
+            s.execute(text(
+                "insert into app.tool_calls (user_id, tool_name, "
+                "arguments_ciphertext, arguments_nonce, arguments_key_version) "
+                "values (:u, 'DROP TABLE;', :ct, :nonce, :kv)"
+            ), {"u": alice, "ct": a_ct, "nonce": a_nonce, "kv": a_kv})
 
 
 def test_user_can_rename_self_but_not_change_email(api_engine, two_users):

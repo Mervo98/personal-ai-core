@@ -160,6 +160,8 @@ def answer(engine: Engine, user_id: UUID, question: str, conversation_id: UUID |
     llm = llm or get_llm()
 
     # 1. Message utilisateur et historique
+    from core.field_encryption import decrypt_field, encrypt_field
+
     with user_session(user_id, engine) as s:
         if conversation_id is None:
             conversation_id = s.execute(
@@ -168,18 +170,26 @@ def answer(engine: Engine, user_id: UUID, question: str, conversation_id: UUID |
             ).scalar_one()
         elif s.execute(text("select 1 from app.conversations where id = :c"), {"c": conversation_id}).first() is None:
             raise LookupError("Conversation introuvable.")
-        history = s.execute(
+        history_rows = s.execute(
             text(
-                "select role::text, content from ("
-                "  select role, content, created_at from app.messages where conversation_id = :c"
+                "select role::text, content_ciphertext, content_nonce, content_key_version from ("
+                "  select role, content_ciphertext, content_nonce, content_key_version, created_at"
+                "  from app.messages where conversation_id = :c"
                 "  and role in ('user', 'assistant') order by created_at desc limit :n"
                 ") m order by created_at"
             ),
             {"c": conversation_id, "n": settings.chat_history_messages},
         ).all()
+        history = [
+            (r[0], decrypt_field(r[1], r[2], r[3], user_id, "messages", "content"))
+            for r in history_rows
+        ]
+        ct, nonce, kv = encrypt_field(question, user_id, "messages", "content")
         s.execute(
-            text("insert into app.messages (conversation_id, user_id, role, content) values (:c, :u, 'user', :q)"),
-            {"c": conversation_id, "u": user_id, "q": question},
+            text("insert into app.messages (conversation_id, user_id, role, "
+                 "content_ciphertext, content_nonce, content_key_version) "
+                 "values (:c, :u, 'user', :ct, :nonce, :kv)"),
+            {"c": conversation_id, "u": user_id, "ct": ct, "nonce": nonce, "kv": kv},
         )
 
     # 2. Messages initiaux
@@ -278,13 +288,15 @@ def answer(engine: Engine, user_id: UUID, question: str, conversation_id: UUID |
         "prompt_tokens": completion.prompt_tokens,
     }
     with user_session(user_id, engine) as s:
+        ct, nonce, kv = encrypt_field(completion.text, user_id, "messages", "content")
         message_id = s.execute(
             text(
-                "insert into app.messages (conversation_id, user_id, role, content, metadata, token_count) "
-                "values (:c, :u, 'assistant', :t, cast(:m as jsonb), :n) returning id"
+                "insert into app.messages (conversation_id, user_id, role, "
+                "content_ciphertext, content_nonce, content_key_version, metadata, token_count) "
+                "values (:c, :u, 'assistant', :ct, :nonce, :kv, cast(:m as jsonb), :n) returning id"
             ),
-            {"c": conversation_id, "u": user_id, "t": completion.text, "m": json.dumps(metadata),
-             "n": completion.completion_tokens},
+            {"c": conversation_id, "u": user_id, "ct": ct, "nonce": nonce, "kv": kv,
+             "m": json.dumps(metadata), "n": completion.completion_tokens},
         ).scalar_one()
         s.execute(text("update app.conversations set updated_at = now() where id = :c"), {"c": conversation_id})
 

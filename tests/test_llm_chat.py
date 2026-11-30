@@ -221,12 +221,12 @@ def test_answer_with_tool_calling_stores_sources(requires_vector, api_engine, tw
     assert ans.text == "Voici la réponse." and [s.title for s in ans.sources] == ["Jardin"]
     assert "Bob" not in json.dumps(llm.decide_calls)
     with user_session(alice, api_engine) as s:
-        rows = s.execute(text("select role::text, content, metadata from app.messages "
+        rows = s.execute(text("select role::text, metadata from app.messages "
                               "where conversation_id = :c order by created_at"), {"c": ans.conversation_id}).all()
         tool = s.execute(text("select tool_name, status from app.tool_calls where conversation_id = :c"),
                          {"c": ans.conversation_id}).one()
     assert [r[0] for r in rows] == ["user", "assistant"]
-    assert rows[1][2]["sources"][0]["title"] == "Jardin" and rows[1][2]["model"] == "fake-llm"
+    assert rows[1][1]["sources"][0]["title"] == "Jardin" and rows[1][1]["model"] == "fake-llm"
     assert tuple(tool) == ("knowledge.search", "succeeded")
 
 
@@ -317,7 +317,8 @@ def test_threshold_drops_irrelevant_sources(requires_vector, api_engine, two_use
     ans = chat.answer(api_engine, alice, "ça va ?", llm=llm)
     assert ans.sources == []
     with user_session(alice, api_engine) as s:
-        meta = s.execute(text("select metadata from app.messages where id = :i"), {"i": ans.message_id}).scalar_one()
+        meta = s.execute(text("select metadata from app.messages where id = :i"),
+                         {"i": ans.message_id}).scalar_one()
     assert meta["min_score"] == 0.99 and meta["sources"] == []
 
 

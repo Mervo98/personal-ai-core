@@ -110,8 +110,13 @@ def test_reindex_replaces_chunks_and_marks_ingested(requires_vector, api_engine,
     with user_session(alice, api_engine) as s:
         index_document(s, alice, doc, "Version deux.\n\n" + "Suite. " * 400, hashing)
     with user_session(alice, api_engine) as s:
-        contents = s.execute(text("select content from app.document_chunks where document_id = :d order by chunk_index"), {"d": doc}).scalars().all()
+        rows = s.execute(text(
+            "select content_ciphertext, content_nonce, content_key_version "
+            "from app.document_chunks where document_id = :d order by chunk_index"
+        ), {"d": doc}).all()
         status = s.execute(text("select status from app.documents where id = :d"), {"d": doc}).scalar_one()
+    from core.field_encryption import decrypt_field
+    contents = [decrypt_field(r[0], r[1], r[2], alice, "document_chunks", "content") for r in rows]
     assert len(contents) > 1 and contents[0].startswith("Doc\n\nVersion deux") and status == "ingested"
 
 
