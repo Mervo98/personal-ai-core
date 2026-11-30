@@ -15,6 +15,8 @@ from orchestrator.tools import execute_tool, tool_specs
 MAX_TOOL_ROUNDS = 5
 MAX_HISTORY_CHARS = 1500
 MAX_TOOL_RESULT_CHARS = 3000
+MAX_MEMORY_INJECT = 10
+MAX_MEMORY_CHARS = 3000
 
 SYSTEM_PROMPT = """Tu es **Cyber AI**, un assistant IA prive et exclusif. Tu reponds en francais, de facon claire et concise.
 Nous sommes le {today}.
@@ -144,6 +146,47 @@ def _openai_tools() -> list[dict]:
     ]
 
 
+def _recall_memories(engine: Engine, user_id: UUID) -> str:
+    from core.field_encryption import decrypt_field
+
+    with user_session(user_id, engine) as s:
+        rows = s.execute(
+            text(
+                "select kind::text, content_ciphertext, content_nonce, "
+                "content_key_version, importance "
+                "from app.memories "
+                "where (expires_at is null or expires_at > now()) "
+                "order by importance desc, updated_at desc "
+                "limit :n"
+            ),
+            {"n": MAX_MEMORY_INJECT},
+        ).all()
+
+    if not rows:
+        return ""
+
+    lines: list[str] = []
+    total = 0
+    for r in rows:
+        try:
+            content = decrypt_field(r[1], r[2], r[3], user_id, "memories", "content")
+        except Exception:
+            continue
+        line = f"- [{r[0]}] {content}"
+        if total + len(line) > MAX_MEMORY_CHARS:
+            break
+        lines.append(line)
+        total += len(line)
+
+    if not lines:
+        return ""
+
+    return (
+        "MÉMOIRES DE L'UTILISATEUR (utilise ces informations naturellement dans tes réponses) :\n"
+        + "\n".join(lines)
+    )
+
+
 def _sources_block(sources: list[Source]) -> str:
     if not sources:
         return "SOURCES : aucune (rien de pertinent dans les documents de l'utilisateur pour ce message)."
@@ -200,7 +243,12 @@ def answer(engine: Engine, user_id: UUID, question: str, conversation_id: UUID |
             {"c": conversation_id, "u": user_id, "ct": ct, "nonce": nonce, "kv": kv},
         )
 
-    messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT.format(today=_today())}]
+    system_content = SYSTEM_PROMPT.format(today=_today())
+    memories_block = _recall_memories(engine, user_id)
+    if memories_block:
+        system_content += "\n\n" + memories_block
+
+    messages: list[dict] = [{"role": "system", "content": system_content}]
     for role, content in history:
         messages.append({"role": role, "content": content[:MAX_HISTORY_CHARS]})
     messages.append({"role": "user", "content": question})
