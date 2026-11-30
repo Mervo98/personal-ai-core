@@ -213,14 +213,39 @@ def _memory_save(session: Session, user_id: UUID, args: MemorySaveArgs) -> dict:
     if args.kind not in VALID_MEMORY_KINDS:
         return {"error": f"Type inconnu : {args.kind}. Valeurs : {', '.join(VALID_MEMORY_KINDS)}"}
     ct, nonce, kv = encrypt_field(args.content, user_id, "memories", "content")
-    mid = session.execute(
-        text(
-            "insert into app.memories (user_id, kind, "
-            "content_ciphertext, content_nonce, content_key_version, importance) "
-            "values (:u, cast(:k as app.memory_kind), :ct, :nonce, :kv, :i) returning id"
-        ),
-        {"u": user_id, "k": args.kind, "ct": ct, "nonce": nonce, "kv": kv, "i": args.importance},
-    ).scalar_one()
+
+    embedding_str = None
+    embedding_model = None
+    try:
+        from rag.embeddings import get_embedder, to_pgvector
+        embedder = get_embedder()
+        vectors = embedder.embed([args.content])
+        embedding_str = to_pgvector(vectors[0])
+        embedding_model = embedder.model_name
+    except Exception:
+        logger.debug("Embedder indisponible, mémoire sauvée sans embedding")
+
+    if embedding_str:
+        mid = session.execute(
+            text(
+                "insert into app.memories (user_id, kind, "
+                "content_ciphertext, content_nonce, content_key_version, importance, "
+                "embedding, embedding_model) "
+                "values (:u, cast(:k as app.memory_kind), :ct, :nonce, :kv, :i, "
+                "cast(:emb as vector), :emb_model) returning id"
+            ),
+            {"u": user_id, "k": args.kind, "ct": ct, "nonce": nonce, "kv": kv,
+             "i": args.importance, "emb": embedding_str, "emb_model": embedding_model},
+        ).scalar_one()
+    else:
+        mid = session.execute(
+            text(
+                "insert into app.memories (user_id, kind, "
+                "content_ciphertext, content_nonce, content_key_version, importance) "
+                "values (:u, cast(:k as app.memory_kind), :ct, :nonce, :kv, :i) returning id"
+            ),
+            {"u": user_id, "k": args.kind, "ct": ct, "nonce": nonce, "kv": kv, "i": args.importance},
+        ).scalar_one()
     return {"memory_id": str(mid), "saved": True}
 
 
@@ -240,11 +265,43 @@ class MemoryRecallArgs(ToolArgs):
 def _memory_recall(session: Session, user_id: UUID, args: MemoryRecallArgs) -> dict:
     from core.field_encryption import decrypt_field
 
+    try:
+        from rag.embeddings import get_embedder, to_pgvector
+        embedder = get_embedder()
+        query_vec = embedder.embed([args.query])[0]
+        query_str = to_pgvector(query_vec)
+
+        rows = session.execute(
+            text(
+                "select id, kind::text, content_ciphertext, content_nonce, content_key_version, "
+                "importance, created_at, "
+                "1 - (embedding <=> cast(:q as vector)) as score "
+                "from app.memories "
+                "where embedding is not null "
+                "and (expires_at is null or expires_at > now()) "
+                "order by embedding <=> cast(:q as vector) "
+                "limit :n"
+            ),
+            {"q": query_str, "n": args.limit},
+        ).all()
+
+        return {
+            "memories": [
+                {"id": str(r[0]), "kind": r[1],
+                 "content": decrypt_field(r[2], r[3], r[4], user_id, "memories", "content"),
+                 "importance": r[5], "created_at": str(r[6]), "score": round(r[7], 4)}
+                for r in rows
+            ]
+        }
+    except Exception:
+        logger.debug("Recall sémantique indisponible, fallback substring")
+
     rows = session.execute(
         text(
             "select id, kind::text, content_ciphertext, content_nonce, content_key_version, "
             "importance, created_at "
             "from app.memories "
+            "where (expires_at is null or expires_at > now()) "
             "order by importance desc, updated_at desc limit 100"
         ),
     ).all()
@@ -264,7 +321,7 @@ def _memory_recall(session: Session, user_id: UUID, args: MemoryRecallArgs) -> d
 
 register(Tool(
     name="memory.recall",
-    description="Retrouve des souvenirs liés à un sujet (recherche plein texte).",
+    description="Retrouve des souvenirs liés à un sujet (recherche sémantique, puis plein texte si indisponible).",
     args_model=MemoryRecallArgs,
     run=_memory_recall,
 ))
@@ -280,7 +337,7 @@ def _memory_list(session: Session, user_id: UUID, args: MemoryListArgs) -> dict:
 
     if args.kind and args.kind not in VALID_MEMORY_KINDS:
         return {"error": f"Type inconnu : {args.kind}. Valeurs : {', '.join(VALID_MEMORY_KINDS)}"}
-    where = "where true"
+    where = "where (expires_at is null or expires_at > now())"
     params: dict = {"n": args.limit}
     if args.kind:
         where += " and kind = cast(:k as app.memory_kind)"
@@ -307,9 +364,36 @@ def _memory_list(session: Session, user_id: UUID, args: MemoryListArgs) -> dict:
 
 register(Tool(
     name="memory.list",
-    description="Liste les souvenirs de l'utilisateur.",
+    description="Liste les souvenirs de l'utilisateur (exclut les expirés).",
     args_model=MemoryListArgs,
     run=_memory_list,
+))
+
+
+class MemoryDeleteArgs(ToolArgs):
+    memory_id: str = Field(min_length=1, max_length=36, description="ID du souvenir à supprimer")
+
+
+def _memory_delete(session: Session, user_id: UUID, args: MemoryDeleteArgs) -> dict:
+    try:
+        mid = UUID(args.memory_id)
+    except ValueError:
+        return {"error": "ID invalide."}
+
+    deleted = session.execute(
+        text("delete from app.memories where id = :mid returning id"),
+        {"mid": mid},
+    ).first()
+    if deleted is None:
+        return {"error": "Souvenir introuvable."}
+    return {"deleted": True, "memory_id": str(mid)}
+
+
+register(Tool(
+    name="memory.delete",
+    description="Supprime un souvenir de l'utilisateur.",
+    args_model=MemoryDeleteArgs,
+    run=_memory_delete,
 ))
 
 
