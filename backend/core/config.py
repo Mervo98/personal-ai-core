@@ -48,13 +48,13 @@ class Settings(BaseSettings):
     llm_model_name: str = "Qwen3.5-9B-Q4_K_M@3885219"
     llm_max_tokens: int = 1200
     llm_temperature: float = 0.3
-    llm_timeout_seconds: float = 120.0
+    llm_timeout_seconds: float = 180.0
     chat_context_chunks: int = 4
     # Pertinence minimale (similarité cosinus bge-m3) pour transmettre un fragment.
     # Calibré le 28/11/2026 : hors sujet 0,30-0,42, pertinent 0,41-0,62.
     chat_min_score: float = 0.40
     chat_min_score_short: float = 0.45  # questions de 3 mots ou moins (« ça va ? »)
-    chat_history_messages: int = 6
+    chat_history_messages: int = 4
 
     storage_dir: str = "/opt/cyber-ai/storage"
 
