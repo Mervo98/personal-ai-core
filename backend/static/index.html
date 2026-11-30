@@ -129,6 +129,12 @@ a{color:var(--accent);text-decoration:none}
 .msg-content a{color:var(--accent);text-decoration:underline;text-underline-offset:2px}
 .msg-time{font-size:11px;color:var(--text3);margin-top:8px}
 .msg-row.user .msg-time{text-align:right}
+.msg-feedback{display:flex;gap:6px;margin-top:8px}
+.msg-feedback button{background:none;border:1px solid var(--border);border-radius:6px;
+  padding:4px 10px;cursor:pointer;font-size:14px;color:var(--text3);transition:.15s}
+.msg-feedback button:hover{border-color:var(--accent);color:var(--text)}
+.msg-feedback button.active-up{border-color:var(--success);color:var(--success);background:rgba(74,222,128,.1)}
+.msg-feedback button.active-down{border-color:var(--danger);color:var(--danger);background:rgba(248,113,113,.1)}
 
 /* ── Typing indicator ────────────────────── */
 .typing{display:flex;gap:5px;padding:6px 0}
@@ -540,6 +546,18 @@ function scrollBottom(){
   msgArea.scrollTop = msgArea.scrollHeight;
 }
 
+function sendFeedback(messageId, rating, container){
+  fetch("/api/messages/"+messageId+"/feedback",{
+    method:"POST",headers:{"Authorization":"Bearer "+S.token,"Content-Type":"application/json"},
+    body:JSON.stringify({rating})
+  }).then(r=>{if(!r.ok)throw r}).then(()=>{
+    container.querySelectorAll("button").forEach(b=>{
+      b.classList.remove("active-up","active-down");
+      if(parseInt(b.dataset.r)===rating) b.classList.add(rating===1?"active-up":"active-down");
+    });
+  }).catch(()=>{});
+}
+
 // ── WebSocket ────────────────────────────────────────────────────
 function connectWs(){
   if(S.ws) try{ S.ws.close() }catch(e){}
@@ -582,6 +600,17 @@ function connectWs(){
         if(S.streamEl){
           const typing = S.streamEl.querySelector(".typing");
           if(typing) typing.remove();
+          if(d.message_id){
+            S.streamEl.dataset.msgId = d.message_id;
+            const fb = document.createElement("div");
+            fb.className = "msg-feedback";
+            fb.innerHTML = '<button data-r="1" title="Bonne reponse">&#x1F44D;</button>'
+              +'<button data-r="-1" title="Mauvaise reponse">&#x1F44E;</button>';
+            fb.querySelectorAll("button").forEach(btn => {
+              btn.onclick = () => sendFeedback(d.message_id, parseInt(btn.dataset.r), fb);
+            });
+            S.streamEl.querySelector(".msg-body").appendChild(fb);
+          }
         }
         S.streamEl = null;
         S.streaming = "";

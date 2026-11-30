@@ -318,6 +318,71 @@ async def delete_memory(memory_id: UUID, user: dict = Depends(_require_user)):
     return {"deleted": True}
 
 
+# ── REST : feedback (auto-apprentissage) ─────────────────────────
+
+class _FeedbackBody(BaseModel):
+    rating: int
+    comment: str | None = None
+
+
+@router.post("/api/messages/{message_id}/feedback")
+async def submit_feedback(message_id: UUID, body: _FeedbackBody, user: dict = Depends(_require_user)):
+    if body.rating not in (-1, 1):
+        raise HTTPException(status_code=400, detail="rating doit être -1 ou 1.")
+    engine = get_engine()
+    uid = user["user_id"]
+    with user_session(uid, engine) as s:
+        msg = s.execute(text("select 1 from app.messages where id = :m"), {"m": message_id}).first()
+        if msg is None:
+            raise HTTPException(status_code=404, detail="Message introuvable.")
+        s.execute(
+            text(
+                "insert into app.feedback (user_id, message_id, rating, comment) "
+                "values (:u, :m, :r, :c) "
+                "on conflict (user_id, message_id) do update set rating = :r, comment = :c"
+            ),
+            {"u": uid, "m": message_id, "r": body.rating, "c": body.comment},
+        )
+    return {"saved": True}
+
+
+@router.get("/api/feedback/export")
+async def export_feedback(user: dict = Depends(_require_user)):
+    """Exporte les paires (question, réponse) bien notées au format fine-tuning."""
+    from core.field_encryption import decrypt_field
+    engine = get_engine()
+    uid = user["user_id"]
+    with user_session(uid, engine) as s:
+        rows = s.execute(text(
+            "select m_user.content_ciphertext  as q_ct, "
+            "       m_user.content_nonce       as q_nonce, "
+            "       m_user.content_key_version  as q_kv, "
+            "       m_ai.content_ciphertext     as a_ct, "
+            "       m_ai.content_nonce          as a_nonce, "
+            "       m_ai.content_key_version    as a_kv "
+            "from app.feedback f "
+            "join app.messages m_ai   on m_ai.id = f.message_id "
+            "join app.messages m_user on m_user.conversation_id = m_ai.conversation_id "
+            "     and m_user.role = 'user' "
+            "     and m_user.created_at = ( "
+            "         select max(mu.created_at) from app.messages mu "
+            "         where mu.conversation_id = m_ai.conversation_id "
+            "           and mu.role = 'user' and mu.created_at < m_ai.created_at "
+            "     ) "
+            "where f.rating = 1 "
+            "order by f.created_at"
+        )).all()
+    pairs = []
+    for r in rows:
+        try:
+            q = decrypt_field(r[0], r[1], r[2], uid, "messages", "content")
+            a = decrypt_field(r[3], r[4], r[5], uid, "messages", "content")
+            pairs.append({"instruction": q, "output": a})
+        except Exception:
+            continue
+    return {"count": len(pairs), "pairs": pairs}
+
+
 # ── WebSocket : chat streaming ────────────────────────────────────
 
 @router.websocket("/ws/chat")
