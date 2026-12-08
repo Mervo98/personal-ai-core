@@ -58,6 +58,10 @@ class Settings(BaseSettings):
 
     storage_dir: str = "/opt/cyber-ai/storage"
 
+    # Recherche web (optionnel) : clé API Brave Search (gratuite, 2000 req/mois).
+    # Si absente, web.search tente DuckDuckGo en best-effort.
+    brave_api_key: SecretStr | None = None
+
 
 settings = Settings()
 

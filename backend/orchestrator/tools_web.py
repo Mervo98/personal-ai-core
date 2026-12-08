@@ -14,8 +14,13 @@ from orchestrator.tools import Tool, ToolArgs, register
 
 logger = logging.getLogger("personal_ai_core.tools.web")
 
-_HEADERS = {"User-Agent": "CyberAI/1.0 (personal assistant)"}
-_TIMEOUT = 15
+_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+    "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
+}
+_TIMEOUT = 20
 
 
 def _strip_tags(text: str) -> str:
@@ -36,35 +41,76 @@ class WebSearchArgs(ToolArgs):
     max_results: int = Field(default=5, ge=1, le=10, description="Nombre de resultats")
 
 
-def _web_search(_s: Session, _uid: UUID, args: WebSearchArgs) -> dict:
+def _search_brave(query: str, max_results: int) -> dict | None:
+    """Recherche via Brave Search API si une cle est configuree. None sinon."""
+    from core.config import settings
+    if not settings.brave_api_key:
+        return None
+    try:
+        r = httpx.get(
+            "https://api.search.brave.com/res/v1/web/search",
+            params={"q": query, "count": max_results},
+            headers={"Accept": "application/json",
+                     "X-Subscription-Token": settings.brave_api_key.get_secret_value()},
+            timeout=_TIMEOUT,
+        )
+        r.raise_for_status()
+        data = r.json()
+        results = []
+        for item in (data.get("web", {}).get("results") or [])[:max_results]:
+            results.append({
+                "title": item.get("title", ""),
+                "url": item.get("url", ""),
+                "snippet": _strip_tags(item.get("description", ""))[:300],
+            })
+        return {"results": results, "count": len(results), "source": "brave"}
+    except Exception as exc:
+        return {"error": str(exc)[:300], "source": "brave"}
+
+
+def _search_duckduckgo(query: str, max_results: int) -> dict:
+    """Fallback best-effort via DuckDuckGo (peut etre bloque par un CAPTCHA)."""
     try:
         r = httpx.post(
             "https://html.duckduckgo.com/html/",
-            data={"q": args.query},
+            data={"q": query},
             headers={**_HEADERS, "Content-Type": "application/x-www-form-urlencoded"},
             timeout=_TIMEOUT,
             follow_redirects=True,
         )
-        r.raise_for_status()
+        if "bots use" in r.text.lower() or "confirm this search" in r.text.lower():
+            return {"error": "Recherche web indisponible (DuckDuckGo bloque les requetes automatiques). "
+                             "Configure BRAVE_API_KEY pour une recherche fiable, ou utilise web.read sur une URL precise.",
+                    "source": "duckduckgo"}
         results = []
         for m in re.finditer(
             r'<a rel="nofollow"[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>'
             r'.*?<a class="result__snippet"[^>]*>(.*?)</a>',
             r.text, re.S,
         ):
-            if len(results) >= args.max_results:
+            if len(results) >= max_results:
                 break
             url = html_mod.unescape(m.group(1))
             title = _strip_tags(m.group(2))
             snippet = _strip_tags(m.group(3))
             if url and title:
                 results.append({"title": title, "url": url, "snippet": snippet})
-        return {"results": results, "count": len(results)}
+        if not results:
+            return {"error": "Aucun resultat (DuckDuckGo). Configure BRAVE_API_KEY pour une recherche fiable.",
+                    "source": "duckduckgo"}
+        return {"results": results, "count": len(results), "source": "duckduckgo"}
     except Exception as exc:
-        return {"error": str(exc)[:300]}
+        return {"error": str(exc)[:300], "source": "duckduckgo"}
 
 
-register(Tool("web.search", "Recherche sur internet via DuckDuckGo.",
+def _web_search(_s: Session, _uid: UUID, args: WebSearchArgs) -> dict:
+    brave = _search_brave(args.query, args.max_results)
+    if brave is not None and brave.get("results"):
+        return brave
+    return _search_duckduckgo(args.query, args.max_results)
+
+
+register(Tool("web.search", "Recherche sur internet (Brave si configure, sinon DuckDuckGo).",
               WebSearchArgs, _web_search, needs_session=False))
 
 
@@ -199,7 +245,7 @@ def _finance_stock(_s: Session, _uid: UUID, args: FinanceStockArgs) -> dict:
         r = httpx.get(
             f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}",
             params={"interval": "1d", "range": "5d"},
-            headers={**_HEADERS, "User-Agent": "Mozilla/5.0"},
+            headers=_HEADERS,
             timeout=_TIMEOUT,
         )
         r.raise_for_status()
