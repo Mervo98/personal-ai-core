@@ -16,6 +16,13 @@ _THINK = re.compile(r"<think>.*?</think>\s*", re.S)
 _TOOL_CALL = re.compile(r"<tool_call>.*?</tool_call>\s*", re.S)
 _TOOL_CALL_OPEN = re.compile(r"<tool_call>.*", re.S)
 
+# Anti-boucle de repetition (les modeles abliterated y sont sensibles).
+_ANTI_REPEAT = {
+    "repeat_penalty": 1.15,
+    "frequency_penalty": 0.4,
+    "presence_penalty": 0.2,
+}
+
 
 class LLMError(RuntimeError):
     pass
@@ -59,6 +66,7 @@ class OpenAICompatibleLLM:
             "temperature": temperature,
             "tools": tools,
             "chat_template_kwargs": {"enable_thinking": False},
+            **_ANTI_REPEAT,
         }
         try:
             r = self._client.post("/v1/chat/completions", json=payload, headers=self._headers)
@@ -106,6 +114,7 @@ class OpenAICompatibleLLM:
             "stream": True,
             "stream_options": {"include_usage": True},
             "chat_template_kwargs": {"enable_thinking": False},
+            **_ANTI_REPEAT,
         }
         parts: list[str] = []
         usage: dict = {}
