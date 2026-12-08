@@ -32,45 +32,6 @@ _GREETINGS = re.compile(
     re.IGNORECASE,
 )
 
-_ALWAYS_TOOLS = {"web.search", "knowledge.search", "memory.recall", "datetime.now"}
-
-_TOOL_ROUTES = [
-    (("prix", "bitcoin", "crypto", "ethereum", "action", "bourse", "cours", "btc", "eth",
-      "solana", "dollar", "euro", "market", "stock", "trading", "token", "coin", "binance"),
-     ("finance.crypto", "finance.stock")),
-    (("cherche", "recherche", "internet", "google", "trouve", "info sur"),
-     ("web.search", "web.read")),
-    (("actualit", "nouvell", "news", "journal", "presse", "dernier"),
-     ("web.news", "web.search")),
-    (("page", "site", "url", "lien", "lire", "contenu", "http"),
-     ("web.read",)),
-    (("cve", "vuln", "exploit", "faille", "patch"),
-     ("cve.search",)),
-    (("dns", "whois", "domaine", "enregistr", "registr"),
-     ("dns.lookup", "whois.lookup")),
-    (("ip", "geoloc", "localis", "adresse ip"),
-     ("ip.info",)),
-    (("header", "securit", "ssl", "tls", "certificat", "https"),
-     ("http.headers",)),
-    (("souviens", "rappel", "memoire", "mémoire", "oublie", "retiens", "note", "memorise"),
-     ("memory.save", "memory.recall", "memory.list", "memory.delete")),
-    (("calcul", "math", "combien fait", "racine", "puissance", "factori", "sin", "cos"),
-     ("calc.evaluate",)),
-    (("commande", "terminal", "shell", "execute", "lance", "script", "ping", "traceroute"),
-     ("shell.execute",)),
-    (("import", "document", "pdf", "ajoute", "ingestion", "indexe"),
-     ("knowledge.import_url",)),
-]
-
-
-def _select_tools(question: str) -> set[str]:
-    q = question.lower()
-    selected = set(_ALWAYS_TOOLS)
-    for keywords, tools in _TOOL_ROUTES:
-        if any(kw in q for kw in keywords):
-            selected.update(tools)
-    return selected
-
 
 def _slim_schema(schema: dict) -> dict:
     props = {}
@@ -174,7 +135,7 @@ class ChatAnswer:
     tool_calls_info: list[ToolCallInfo] = ()
 
 
-def _openai_tools(selected: set[str] | None = None) -> list[dict]:
+def _openai_tools() -> list[dict]:
     return [
         {
             "type": "function",
@@ -182,7 +143,6 @@ def _openai_tools(selected: set[str] | None = None) -> list[dict]:
                          "parameters": _slim_schema(t["parameters"])},
         }
         for t in tool_specs()
-        if selected is None or t["name"] in selected
     ]
 
 
@@ -294,7 +254,7 @@ def answer(engine: Engine, user_id: UUID, question: str, conversation_id: UUID |
     messages.append({"role": "user", "content": question})
 
     is_greeting = bool(_GREETINGS.match(question))
-    tools_spec = [] if is_greeting else _openai_tools(_select_tools(question))
+    tools_spec = [] if is_greeting else _openai_tools()
     all_sources: list[Source] = []
     all_tool_calls: list[ToolCallInfo] = []
     completion = None
