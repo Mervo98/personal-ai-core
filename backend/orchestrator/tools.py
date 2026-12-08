@@ -445,3 +445,5 @@ register(Tool(
     run=_shell_execute,
     needs_session=False,
 ))
+
+import orchestrator.tools_web  # noqa: E402, F401 — enregistre les outils internet
