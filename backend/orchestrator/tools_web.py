@@ -120,7 +120,7 @@ register(Tool("web.search", "Recherche sur internet (Brave si configure, sinon D
 
 class WebReadArgs(ToolArgs):
     url: str = Field(min_length=5, max_length=2000, description="URL de la page")
-    max_chars: int = Field(default=5000, ge=100, le=15000, description="Limite de caracteres")
+    max_chars: int = Field(default=3000, ge=100, le=15000, description="Limite de caracteres")
 
 
 def _web_read(_s: Session, _uid: UUID, args: WebReadArgs) -> dict:
