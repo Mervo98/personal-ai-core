@@ -52,3 +52,6 @@ runtime/
 nohup.out
 venv_sqlmap/
 personal-ai-core/
+
+# Donnees collectees (connaissances cyber telechargees, hors git)
+data/collect/
