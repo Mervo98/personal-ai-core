@@ -98,8 +98,23 @@ def cmd_fetch(targets: list[str]) -> int:
     return rc
 
 
-def cmd_ingest(email: str, source: str | None, limit: int | None) -> int:
+def _indexed_shas(api, user_id) -> set[str]:
+    """sha256 des documents de l'utilisateur deja indexes (ayant des fragments)."""
+    from sqlalchemy import text
+    from database.session import user_session
+    with user_session(user_id, api) as s:
+        rows = s.execute(text(
+            "select distinct d.sha256 from app.documents d "
+            "where exists (select 1 from app.document_chunks c where c.document_id = d.id)"
+        )).all()
+    return {r[0] for r in rows}
+
+
+def cmd_ingest(email: str, source: str | None, limit: int | None,
+               skip_existing: bool = False) -> int:
     """Indexe les documents normalises dans le RAG (necessite base + embedder)."""
+    import hashlib
+
     from cli.admin import admin_engine
     from cli.ingest import add_document, resolve_user
     from core.config import settings
@@ -126,18 +141,29 @@ def cmd_ingest(email: str, source: str | None, limit: int | None) -> int:
     api = get_engine()
     embedder = get_embedder()
 
-    done = failed = 0
+    seen: set[str] = set()
+    if skip_existing:
+        seen = _indexed_shas(api, user_id)
+        print(f"Reprise : {len(seen)} documents deja indexes seront sautes.", flush=True)
+
+    done = failed = skipped = 0
+    total = len(files)
     for i, path in enumerate(files, 1):
         try:
+            if skip_existing:
+                sha = hashlib.sha256(path.read_bytes()).hexdigest()
+                if sha in seen:
+                    skipped += 1
+                    continue
             _doc, n = add_document(api, user_id, path, path.stem, embedder,
                                    settings.storage_dir, domain="cybersecurity")
             done += 1
-            if i % 25 == 0 or i == len(files):
-                print(f"  {i}/{len(files)} indexes ({done} ok, {failed} erreurs)", flush=True)
+            if done % 25 == 0 or i == total:
+                print(f"  {i}/{total} ({done} indexes, {skipped} sautes, {failed} erreurs)", flush=True)
         except Exception as exc:  # noqa: BLE001
             failed += 1
             logging.warning("ingest %s : %s", path.name, str(exc)[:200])
-    print(f"Indexation terminee : {done} documents, {failed} erreurs.")
+    print(f"Indexation terminee : {done} indexes, {skipped} sautes, {failed} erreurs.")
     return 0 if failed == 0 else 1
 
 
@@ -154,6 +180,8 @@ def main(argv: list[str] | None = None) -> int:
     ig.add_argument("--email", required=True)
     ig.add_argument("--source", default=None)
     ig.add_argument("--limit", type=int, default=None)
+    ig.add_argument("--skip-existing", action="store_true",
+                    help="saute les documents deja indexes (reprise)")
     args = parser.parse_args(argv)
 
     if args.cmd == "list":
@@ -166,7 +194,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "fetch":
         return cmd_fetch(args.targets)
     if args.cmd == "ingest":
-        return cmd_ingest(args.email, args.source, args.limit)
+        return cmd_ingest(args.email, args.source, args.limit, args.skip_existing)
     return 1
 
 
