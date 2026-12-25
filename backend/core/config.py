@@ -62,6 +62,10 @@ class Settings(BaseSettings):
     # Si absente, web.search tente DuckDuckGo en best-effort.
     brave_api_key: SecretStr | None = None
 
+    # Collecte IOC (optionnel) : Auth-Key abuse.ch (gratuite, compte requis depuis
+    # le 21/10/2026). Si absente, les connecteurs URLhaus/ThreatFox sont ignores.
+    abuse_ch_auth_key: SecretStr | None = None
+
 
 settings = Settings()
 

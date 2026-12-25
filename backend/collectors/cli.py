@@ -27,6 +27,16 @@ CONNECTORS: dict[str, str] = {
     "cisa_kev": "collectors.cisa_kev",
     "cwe": "collectors.cwe",
     "capec": "collectors.capec",
+    "d3fend": "collectors.d3fend",
+    "owasp_cheatsheets": "collectors.owasp_cheatsheets",
+    "sigma": "collectors.sigma",
+    "suricata_et": "collectors.suricata_et",
+    "zeek": "collectors.zeek",
+    "cisa_advisories": "collectors.cisa_advisories",
+    "cert_fr": "collectors.cert_fr",
+    "feodo_tracker": "collectors.feodo_tracker",
+    "urlhaus": "collectors.urlhaus",
+    "threatfox": "collectors.threatfox",
 }
 
 
@@ -53,13 +63,19 @@ def cmd_status() -> int:
         print("Aucune collecte effectuee. Lance : fetch <source>")
         return 0
     total_docs = total_bytes = 0
-    for key, st in manifest.items():
+    by_cat: dict[str, int] = {}
+    for key, st in sorted(manifest.items(), key=lambda kv: kv[1].get("category", "")):
         docs = st.get("docs_on_disk", 0)
         kb = st.get("bytes_on_disk", 0) / 1024
+        cat = st.get("category", "?")
         total_docs += docs
         total_bytes += st.get("bytes_on_disk", 0)
-        print(f"{key:16} v{st.get('version', '?'):10} {docs:>6} docs  {kb:>8.0f} Ko  "
-              f"maj {st.get('last_run', '?')[:10]}")
+        by_cat[cat] = by_cat.get(cat, 0) + docs
+        print(f"{key:18} [{cat:12}] v{st.get('version', '?'):10} {docs:>6} docs  "
+              f"{kb:>8.0f} Ko  maj {st.get('last_run', '?')[:10]}")
+    print("\nPar categorie :")
+    for cat, n in sorted(by_cat.items()):
+        print(f"  {cat:14} {n:>6} docs")
     print(f"\nTOTAL : {total_docs} documents, {total_bytes/1024/1024:.1f} Mo (hors index)")
     return 0
 
