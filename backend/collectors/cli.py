@@ -147,6 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     sub.add_parser("list")
     sub.add_parser("status")
+    sub.add_parser("validate")
     f = sub.add_parser("fetch")
     f.add_argument("targets", nargs="+", help="cles de sources, ou 'all'")
     ig = sub.add_parser("ingest")
@@ -159,6 +160,9 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_list()
     if args.cmd == "status":
         return cmd_status()
+    if args.cmd == "validate":
+        from collectors.validate import run
+        return run()
     if args.cmd == "fetch":
         return cmd_fetch(args.targets)
     if args.cmd == "ingest":
