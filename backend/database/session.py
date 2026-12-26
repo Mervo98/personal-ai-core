@@ -39,14 +39,17 @@ def _guard_role(dbapi_connection, _record) -> None:
         )
 
 
-def make_engine(raw_url: str, **kwargs) -> Engine:
+def make_engine(raw_url: str, *, extra_connect_options: str = "", **kwargs) -> Engine:
     url = to_sqlalchemy_url(raw_url)
+    options = "-c statement_timeout=30000"
+    if extra_connect_options:
+        options += " " + extra_connect_options
     engine = create_engine(
         url,
         pool_pre_ping=True,
         pool_size=kwargs.pop("pool_size", 5),
         max_overflow=kwargs.pop("max_overflow", 5),
-        connect_args={"options": "-c statement_timeout=30000", "connect_timeout": 5},
+        connect_args={"options": options, "connect_timeout": 5},
         hide_parameters=True,
         **kwargs,
     )

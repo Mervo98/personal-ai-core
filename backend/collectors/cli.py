@@ -138,7 +138,12 @@ def cmd_ingest(email: str, source: str | None, limit: int | None,
         user_id = resolve_user(admin, email)
     finally:
         admin.dispose()
-    api = get_engine()
+    # Moteur dedie a l'ingestion : l'embedding (lent, sur CPU) se fait pendant que
+    # la transaction est ouverte ; on desactive idle_in_transaction_session_timeout
+    # pour ces connexions uniquement (le chat garde get_engine() et son comportement).
+    from database.session import make_engine
+    api = make_engine(settings.database_url.get_secret_value(),
+                      extra_connect_options="-c idle_in_transaction_session_timeout=0")
     embedder = get_embedder()
 
     seen: set[str] = set()
