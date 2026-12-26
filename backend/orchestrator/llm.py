@@ -61,6 +61,7 @@ class OpenAICompatibleLLM:
 
     def decide(self, messages, *, max_tokens, temperature, tools) -> Completion:
         payload = {
+            "model": self.model_name,
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
@@ -108,6 +109,7 @@ class OpenAICompatibleLLM:
 
     def chat(self, messages, *, max_tokens, temperature, on_token=None) -> Completion:
         payload = {
+            "model": self.model_name,
             "messages": messages,
             "max_tokens": max_tokens,
             "temperature": temperature,
