@@ -27,6 +27,8 @@ CONNECTORS: dict[str, str] = {
     "cisa_kev": "collectors.cisa_kev",
     "cwe": "collectors.cwe",
     "capec": "collectors.capec",
+    "payloads_all_the_things": "collectors.payloads_all_the_things",
+    "hacktricks": "collectors.hacktricks",
     "d3fend": "collectors.d3fend",
     "owasp_cheatsheets": "collectors.owasp_cheatsheets",
     "sigma": "collectors.sigma",

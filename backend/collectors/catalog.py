@@ -19,6 +19,18 @@ SOURCES: dict[str, Source] = {
         license="MITRE CAPEC Terms of Use (gratuit, attribution)",
         homepage="https://capec.mitre.org/", category="offensive",
         description="Patterns d'attaque communs."),
+    "payloads_all_the_things": Source(
+        key="payloads_all_the_things", name="PayloadsAllTheThings",
+        license="MIT",
+        homepage="https://github.com/swisskyrepo/PayloadsAllTheThings",
+        category="offensive",
+        description="Payloads modernes d'exploitation (SQLi, XSS, SSRF, SSTI, bypass WAF...)."),
+    "hacktricks": Source(
+        key="hacktricks", name="HackTricks",
+        license="CC BY-NC-SA 4.0 (attribution, non-commercial)",
+        homepage="https://book.hacktricks.xyz/",
+        category="offensive",
+        description="Methodologies de pentest detaillees et a jour."),
 
     # --- Defensif (faiblesses, contre-mesures, bonnes pratiques) ----------------
     "cwe": Source(
